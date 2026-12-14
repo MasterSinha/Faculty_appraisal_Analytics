@@ -9,6 +9,9 @@ const Icon = ({ d, size = 15 }) => (
 )
 
 const ICONS = {
+  'hr-executive':          <Icon d={['M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2','M9 5a2 2 0 0 1 4 0H9z','M9 12h6','M9 16h4']} />,
+  'hr-non-teaching':       <Icon d={['M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2','M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8z','M23 21v-2a4 4 0 0 0-3-3.87']} />,
+  'hr-bottlenecks':        <Icon d={['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z','M12 6v6l4 2']} />,
   overview:                <Icon d={['M3 3h7v7H3z','M14 3h7v7h-7z','M14 14h7v7h-7z','M3 14h7v7H3z']} />,
   publications:            <Icon d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8" />,
   books:                   <Icon d={['M4 19.5A2.5 2.5 0 0 1 6.5 17H20','M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z']} />,
@@ -26,6 +29,14 @@ const ICONS = {
 }
 
 const navGroups = [
+  {
+    title: 'HR & Executive Reports',
+    items: [
+      { id: 'hr-executive',    label: 'HR Executive Report' },
+      { id: 'hr-non-teaching', label: 'Non-Teaching Staff' },
+      { id: 'hr-bottlenecks',  label: 'Bottlenecks & Pending' },
+    ],
+  },
   {
     title: 'Research Analytics',
     items: [
@@ -57,7 +68,7 @@ const navGroups = [
   },
 ]
 
-export default function Sidebar({ activePage, onPageSelect, mobileOpen, onMobileClose }) {
+export default function Sidebar({ activePage, onPageSelect, mobileOpen, onMobileClose, user, onLogout }) {
   const [collapsed, setCollapsed] = useState({})
   const toggle = (t) => setCollapsed((p) => ({ ...p, [t]: !p[t] }))
 
@@ -133,10 +144,35 @@ export default function Sidebar({ activePage, onPageSelect, mobileOpen, onMobile
         </nav>
 
         {/* ── Footer ── */}
-        <div className="sidebar-footer">
+        <div className="sidebar-footer" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {user?.email && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {user.full_name || user.email}
+                </div>
+                <div style={{ fontSize: 9.5, color: '#a5b4fc', textTransform: 'uppercase', fontWeight: 700 }}>
+                  {user.appraisal_role || user.role || 'Authorized'}
+                </div>
+              </div>
+              {onLogout && (
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  style={{
+                    padding: '4px 8px', borderRadius: 6, fontSize: 10, fontWeight: 700,
+                    background: 'var(--red-dim)', border: '1px solid rgba(239,68,68,0.3)', color: '#fca5a5',
+                    flexShrink: 0,
+                  }}
+                >
+                  Sign Out
+                </button>
+              )}
+            </div>
+          )}
           <div className="system-status">
             <span className="status-dot online" />
-            <span>Live PostgreSQL Sync</span>
+            <span>Live Database Sync</span>
           </div>
         </div>
       </aside>

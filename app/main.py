@@ -2,13 +2,15 @@ import asyncio
 import logging
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.api.v1.endpoints.auth import router as auth_router
 from app.api.v1.endpoints.faculty_research_analytics import router as faculty_research_analytics_router
+from app.api.v1.endpoints.hr_analytics import router as hr_analytics_router
 from app.api.v1.router import analytics_v1_router, api_v1_router
 from app.core.config import get_settings
 from app.database import SessionLocal
@@ -18,11 +20,12 @@ logger = logging.getLogger("analytics.main")
 settings = get_settings()
 
 app = FastAPI(
-    title="Faculty Appraisal Research Analytics",
-    description="Production API microservice providing research performance, publications, funding, and appraisal analytics.",
-    version="2.0.0",
-    docs_url="/docs",
-    redoc_url="/redoc",
+    title="Faculty Appraisal & HR Analytics",
+    description="Production API microservice providing HR executive appraisal reports, dynamic form & non-teaching analytics, and research intelligence.",
+    version="2.1.0",
+    docs_url=None if settings.is_production else "/docs",
+    redoc_url=None if settings.is_production else "/redoc",
+    openapi_url=None if settings.is_production else "/openapi.json",
 )
 
 # 1. GZip Compression Middleware (Compresses ~40KB JSON down to ~3KB over network)
@@ -37,6 +40,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth_router)
+app.include_router(hr_analytics_router)
 app.include_router(api_v1_router)
 app.include_router(analytics_v1_router)
 app.include_router(faculty_research_analytics_router)
@@ -98,7 +103,10 @@ if frontend_dist.exists():
 
     @app.get(f"{analytics_base_path}/{{full_path:path}}", include_in_schema=False)
     def serve_analytics_fallback(full_path: str):
-        requested_file = frontend_dist / full_path
+        dist_root = frontend_dist.resolve()
+        requested_file = (dist_root / full_path).resolve()
+        if not requested_file.is_relative_to(dist_root):
+            raise HTTPException(status_code=404, detail="Not found")
         if requested_file.is_file():
             return FileResponse(requested_file)
-        return FileResponse(frontend_dist / "index.html")
+        return FileResponse(dist_root / "index.html")

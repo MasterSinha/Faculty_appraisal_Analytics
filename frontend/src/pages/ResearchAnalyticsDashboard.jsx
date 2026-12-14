@@ -12,6 +12,7 @@ import RadarChart from '../components/research-analytics/charts/RadarChart'
 import RankingList from '../components/research-analytics/charts/RankingList'
 import StatRing from '../components/research-analytics/charts/StatRing'
 import { useResearchAnalytics } from '../hooks/useResearchAnalytics'
+import HrExecutiveReportPage from './HrExecutiveReportPage'
 import AppraisalCompletionAnalyticsPage from './AppraisalCompletionAnalyticsPage'
 import BooksAnalyticsPage from './BooksAnalyticsPage'
 import ConferencesAwardsAnalyticsPage from './ConferencesAwardsAnalyticsPage'
@@ -78,9 +79,9 @@ function AlertPanel({ alerts }) {
 }
 
 /* ── Main component ───────────────────────────────────── */
-export default function ResearchAnalyticsDashboard() {
+export default function ResearchAnalyticsDashboard({ user, onLogout } = {}) {
   const { data, filters, updateFilters, loading, error, demoMode, refresh, exportCsv, exportXlsx } = useResearchAnalytics()
-  const [activePage, setActivePage] = useState('overview')
+  const [activePage, setActivePage] = useState('hr-executive')
   const [mobileOpen, setMobileOpen] = useState(false)
 
   const sharedProps = { sharedData: data, filters, updateFilters, refresh, exportCsv, exportXlsx, options: data.filterOptions }
@@ -88,6 +89,9 @@ export default function ResearchAnalyticsDashboard() {
 
   /* Sub-page routing */
   const subPages = {
+    'hr-executive':         <HrExecutiveReportPage mode="executive" />,
+    'hr-non-teaching':      <HrExecutiveReportPage mode="non-teaching" />,
+    'hr-bottlenecks':       <HrExecutiveReportPage mode="bottlenecks" />,
     publications:           <JournalPublicationsAnalyticsPage   {...sharedProps} />,
     books:                  <BooksAnalyticsPage                 {...sharedProps} />,
     patents:                <PatentsIprAnalyticsPage            {...sharedProps} />,
@@ -109,6 +113,8 @@ export default function ResearchAnalyticsDashboard() {
       onPageSelect={setActivePage}
       mobileOpen={mobileOpen}
       onMobileClose={() => setMobileOpen(false)}
+      user={user}
+      onLogout={onLogout}
     />
   )
 

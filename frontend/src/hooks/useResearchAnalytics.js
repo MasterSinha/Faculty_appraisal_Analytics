@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { researchAnalyticsApi } from '../services/researchAnalyticsApi'
-import { mockResearchAnalytics } from '../services/researchAnalyticsMockData'
 import { sanitizeFilters } from '../utils/filterUtils'
 
 const initialFilters = {
@@ -15,84 +14,24 @@ const initialFilters = {
   sort_order: 'desc',
 }
 
-function matchesFilters(faculty, filters) {
-  const school = String(faculty.school || '').toLowerCase()
-  const department = String(faculty.department || '').toLowerCase()
-  const designation = String(faculty.designation || '').toLowerCase()
-  const searchTarget = `${faculty.faculty_name || ''} ${faculty.full_name || ''} ${faculty.employee_id || ''} ${faculty.email || ''}`.toLowerCase()
-
-  return (!filters.school || school === String(filters.school).toLowerCase())
-    && (!filters.department || department === String(filters.department).toLowerCase())
-    && (!filters.designation || designation === String(filters.designation).toLowerCase())
-    && (!filters.search || searchTarget.includes(String(filters.search).toLowerCase()))
-}
-
-function buildFilteredMock(filters) {
-  const items = mockResearchAnalytics.faculty.items.filter((faculty) => matchesFilters(faculty, filters))
-  const totalResearchPapers = items.reduce((sum, faculty) => sum + Number(faculty.total_research_papers || 0), 0)
-  const totalBooks = items.reduce((sum, faculty) => sum + Number(faculty.book_publications || 0), 0)
-  const totalProjects = items.reduce((sum, faculty) => sum + Number(faculty.research_projects || 0), 0)
-  const totalPatents = items.reduce((sum, faculty) => sum + Number(faculty.patents || 0), 0)
-  const totalConferences = items.reduce((sum, faculty) => sum + Number(faculty.conference_publications || 0), 0)
-  const totalFunding = items.reduce((sum, faculty) => sum + Number(faculty.total_funding || 0), 0)
-  const publishingFaculty = items.filter((faculty) => Number(faculty.total_research_papers || 0) > 0).length
-
-  const departments = Object.values(items.reduce((acc, faculty) => {
-    const department = faculty.department || `${faculty.school || 'School'} (No department mapped)`
-    acc[department] = acc[department] || {
-      department,
-      school: faculty.school,
-      journal_publications: 0,
-      total_project_funding: 0,
-      faculty_count: 0,
-      publishing_faculty: 0,
-    }
-    acc[department].journal_publications += Number(faculty.total_research_papers || 0)
-    acc[department].total_project_funding += Number(faculty.total_funding || 0)
-    acc[department].faculty_count += 1
-    acc[department].publishing_faculty += Number(faculty.total_research_papers || 0) > 0 ? 1 : 0
-    acc[department].publication_participation_percentage = acc[department].faculty_count
-      ? (acc[department].publishing_faculty / acc[department].faculty_count) * 100
-      : 0
-    return acc
-  }, {}))
-
+function emptyOverview() {
   return {
-    ...mockResearchAnalytics,
-    overview: {
-      ...mockResearchAnalytics.overview,
-      total_faculty: items.length,
-      total_active_faculty: items.length,
-      faculty_with_research: publishingFaculty,
-      faculty_with_journal_publication: publishingFaculty,
-      total_research_papers: totalResearchPapers,
-      total_journal_publications: totalResearchPapers,
-      total_books: totalBooks,
-      total_book_publications: totalBooks,
-      total_projects: totalProjects,
-      total_research_projects: totalProjects,
-      total_patents: totalPatents,
-      total_conferences: totalConferences,
-      total_funding: totalFunding,
-      total_sanctioned_funding: totalFunding,
-      publication_participation_rate: items.length ? (publishingFaculty / items.length) * 100 : 0,
-    },
-    faculty: {
-      ...mockResearchAnalytics.faculty,
-      items,
-      total: items.length,
-      total_pages: 1,
-    },
-    departments: {
-      items: departments,
-      page: 1,
-      page_size: 100,
-      total: departments.length,
-      total_pages: 1,
-    },
-    topFaculty: items
-      .map((faculty) => ({ faculty_id: faculty.faculty_id, faculty_name: faculty.faculty_name, total_research_papers: faculty.total_research_papers }))
-      .sort((a, b) => Number(b.total_research_papers || 0) - Number(a.total_research_papers || 0)),
+    total_faculty: 0,
+    total_active_faculty: 0,
+    faculty_with_research: 0,
+    faculty_with_journal_publication: 0,
+    faculty_with_book_publication: 0,
+    total_research_papers: 0,
+    total_journal_publications: 0,
+    total_books: 0,
+    total_book_publications: 0,
+    total_projects: 0,
+    total_research_projects: 0,
+    total_patents: 0,
+    total_conferences: 0,
+    total_funding: 0,
+    total_sanctioned_funding: 0,
+    publication_participation_rate: 0,
   }
 }
 
@@ -106,6 +45,26 @@ function emptyDepartments() {
 
 function emptyFilterOptions() {
   return { schools: [], departments: [], years: [], indexing_categories: [], project_statuses: [], funding_agencies: [] }
+}
+
+function emptyDashboardData() {
+  return {
+    overview: emptyOverview(),
+    indexing: [],
+    faculty: emptyFaculty(),
+    trend: [],
+    projects: [],
+    scores: null,
+    topFaculty: [],
+    topJournals: [],
+    departments: emptyDepartments(),
+    insights: [],
+    attentionAlerts: [],
+    dataQuality: {},
+    filterOptions: emptyFilterOptions(),
+    schoolSummary: [],
+    meta: {},
+  }
 }
 
 function fulfilled(result, fallback = null) {
@@ -137,26 +96,10 @@ function indexingFromOverview(overview) {
 
 export function useResearchAnalytics() {
   const [filters, setFilters] = useState(initialFilters)
-  const [data, setData] = useState({
-    overview: null,
-    indexing: [],
-    faculty: emptyFaculty(),
-    trend: [],
-    projects: [],
-    scores: null,
-    topFaculty: [],
-    topJournals: [],
-    departments: emptyDepartments(),
-    insights: [],
-    attentionAlerts: [],
-    dataQuality: {},
-    filterOptions: null,
-    schoolSummary: [],
-    meta: {},
-  })
+  const [data, setData] = useState(emptyDashboardData)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [demoMode, setDemoMode] = useState(false)
+  const demoMode = false
 
   const updateFilters = useCallback((nextFilters) => {
     setFilters((current) => {
@@ -167,7 +110,6 @@ export function useResearchAnalytics() {
 
   const refresh = useCallback(async () => {
     setError('')
-    setDemoMode(false)
 
     try {
       const cleanFilters = sanitizeFilters(filters)
@@ -176,12 +118,12 @@ export function useResearchAnalytics() {
         const dashboard = await researchAnalyticsApi.dashboard(cleanFilters)
         setData((current) => ({
           ...current,
-          overview: dashboard.overview || mockResearchAnalytics.overview,
+          overview: dashboard.overview || emptyOverview(),
           indexing: dashboard.indexing?.length ? dashboard.indexing : indexingFromOverview(dashboard.overview),
-          faculty: dashboard.faculty?.items?.length ? dashboard.faculty : current.faculty,
+          faculty: dashboard.faculty || emptyFaculty(),
           trend: dashboard.trend || [],
           projects: dashboard.projects || [],
-          scores: dashboard.scores || current.scores || mockResearchAnalytics.scores,
+          scores: dashboard.scores || null,
           topFaculty: dashboard.topFaculty || [],
           topJournals: dashboard.topJournals || [],
           departments: dashboard.departments || emptyDepartments(),
@@ -193,7 +135,6 @@ export function useResearchAnalytics() {
           meta: dashboard.meta || {},
         }))
         setLoading(false)
-        setDemoMode(false)
         return
       } catch (dashboardError) {
         if (!String(dashboardError.message || '').includes('[HTTP 404]')) {
@@ -217,7 +158,7 @@ export function useResearchAnalytics() {
       if (hasLiveCoreData({ overview, faculty, trend, departments })) {
         setData((current) => ({
           ...current,
-          overview: overview || mockResearchAnalytics.overview,
+          overview: overview || emptyOverview(),
           indexing: indexingFromOverview(overview),
           faculty,
           trend,
@@ -225,7 +166,6 @@ export function useResearchAnalytics() {
           filterOptions: current.filterOptions || emptyFilterOptions(),
         }))
         setLoading(false)
-        setDemoMode(false)
 
         const secondaryResults = await Promise.allSettled([
           researchAnalyticsApi.indexing(cleanFilters),
@@ -254,7 +194,7 @@ export function useResearchAnalytics() {
           ...current,
           indexing,
           projects,
-          scores: scores || mockResearchAnalytics.scores,
+          scores: scores || null,
           topFaculty,
           topJournals,
           filterOptions: filterOptions || current.filterOptions || emptyFilterOptions(),
@@ -268,16 +208,14 @@ export function useResearchAnalytics() {
           setError(`Live data loaded partially. ${firstFailureMessage([...coreResults, ...secondaryResults])}`)
         }
       } else {
-        setData(buildFilteredMock(cleanFilters))
-        setDemoMode(true)
-        const firstErr = firstFailureMessage(coreResults) || 'Unable to connect to live API.'
-        setError(`${firstErr} Showing demo fallback until FastAPI is connected.`)
+        setData(emptyDashboardData())
+        const firstErr = firstFailureMessage(coreResults) || 'Unable to connect to the live Research Analytics API.'
+        setError(firstErr)
         setLoading(false)
       }
     } catch (requestError) {
-      setData(buildFilteredMock(sanitizeFilters(filters)))
-      setDemoMode(true)
-      setError(`${requestError.message} Showing demo data.`)
+      setData(emptyDashboardData())
+      setError(requestError.message || 'Unable to load live research analytics.')
       setLoading(false)
     }
   }, [filters])
