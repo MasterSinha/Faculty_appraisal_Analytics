@@ -13,6 +13,7 @@ import RankingList from '../components/research-analytics/charts/RankingList'
 import StatRing from '../components/research-analytics/charts/StatRing'
 import { useResearchAnalytics } from '../hooks/useResearchAnalytics'
 import HrExecutiveReportPage from './HrExecutiveReportPage'
+import CustomDashboardPage from './CustomDashboardPage'
 import DynamicFormAnalyticsPage from './DynamicFormAnalyticsPage'
 import AppraisalCompletionAnalyticsPage from './AppraisalCompletionAnalyticsPage'
 import BooksAnalyticsPage from './BooksAnalyticsPage'
@@ -91,6 +92,7 @@ export default function ResearchAnalyticsDashboard({ user, onLogout } = {}) {
   /* Sub-page routing */
   const subPages = {
     'hr-executive':         <HrExecutiveReportPage mode="executive" />,
+    'custom-dashboard':     <CustomDashboardPage />,
     'hr-dynamic-forms':     <DynamicFormAnalyticsPage />,
     'hr-non-teaching':      <HrExecutiveReportPage mode="non-teaching" />,
     'hr-bottlenecks':       <HrExecutiveReportPage mode="bottlenecks" />,

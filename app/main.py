@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.v1.endpoints.auth import router as auth_router
+from app.api.v1.endpoints.custom_analytics import router as custom_analytics_router
 from app.api.v1.endpoints.faculty_research_analytics import router as faculty_research_analytics_router
 from app.api.v1.endpoints.hr_analytics import router as hr_analytics_router
 from app.api.v1.router import analytics_v1_router, api_v1_router
@@ -42,6 +43,7 @@ app.add_middleware(
 
 app.include_router(auth_router)
 app.include_router(hr_analytics_router)
+app.include_router(custom_analytics_router)
 app.include_router(api_v1_router)
 app.include_router(analytics_v1_router)
 app.include_router(faculty_research_analytics_router)
