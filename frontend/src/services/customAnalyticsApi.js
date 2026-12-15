@@ -103,4 +103,20 @@ export const customAnalyticsApi = {
     a.remove()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   },
+
+  async getLlmStatus() {
+    const res = await fetch(`${API_BASE_URL}/api/v1/analytics/custom/llm-status`, {
+      headers: authHeaders(),
+    })
+    return handleJson(res, 'Failed to check Local LLM status')
+  },
+
+  async aiDraftChart(prompt) {
+    const res = await fetch(`${API_BASE_URL}/api/v1/analytics/custom/ai-draft-chart`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ prompt }),
+    })
+    return handleJson(res, 'Failed to draft chart from prompt')
+  },
 }

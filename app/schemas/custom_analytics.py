@@ -224,3 +224,23 @@ class CustomWidgetReorderRequest(BaseModel):
 class CustomChartExportRequest(BaseModel):
     title: str = Field(default="Custom_Analytics_Chart", max_length=160)
     spec: CustomChartSpec
+
+
+class AiChartPromptRequest(BaseModel):
+    prompt: str = Field(..., min_length=3, max_length=600)
+
+    @field_validator("prompt")
+    @classmethod
+    def _clean_prompt(cls, v: str) -> str:
+        clean = " ".join((v or "").split()).strip()
+        if len(clean) < 3:
+            raise ValueError("Please enter a prompt of at least 3 characters.")
+        return clean
+
+
+class AiChartDraftOutput(BaseModel):
+    title: str = Field(..., min_length=2, max_length=160)
+    description: str = Field(default="", max_length=400)
+    layout_width: LayoutWidthType = "half"
+    spec: CustomChartSpec
+

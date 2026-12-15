@@ -16,17 +16,33 @@ export default function CustomDashboardPage() {
   const [editingWidget, setEditingWidget] = useState(null)
   const [initialTemplate, setInitialTemplate] = useState(null)
 
+  // AI Chart Prompt Bar state (pluggable Local LLM VM)
+  const [llmStatus, setLlmStatus] = useState(null)
+  const [aiPrompt, setAiPrompt] = useState('')
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiError, setAiError] = useState('')
+  const [aiDraft, setAiDraft] = useState(null)
+
+  const AI_EXAMPLES = [
+    'Average final percentage by school as a horizontal bar for 2026-2027',
+    'Plot multi-year average score trend as a line chart',
+    'Show research outputs by category as a donut chart',
+    'Compare Built-in vs Dynamic form completion rate',
+  ]
+
   const loadAll = useCallback(async (yr = globalYear) => {
     setLoading(true)
     setError('')
     try {
-      const [metaRes, widRes] = await Promise.all([
+      const [metaRes, widRes, llmRes] = await Promise.all([
         customAnalyticsApi.getMetadata(),
         customAnalyticsApi.listWidgets(yr),
+        customAnalyticsApi.getLlmStatus().catch(() => null),
       ])
       setMetadata(metaRes)
       setWidgets(widRes.widgets || [])
       setAccessScope(widRes.access_scope || metaRes.access_scope || null)
+      if (llmRes) setLlmStatus(llmRes)
     } catch (err) {
       setError(err.message || 'Unable to load Custom Dashboard.')
     } finally {
@@ -104,6 +120,47 @@ export default function CustomDashboardPage() {
     } catch (err) {
       setError(err.message || 'Failed to save widget order.')
       loadAll(globalYear)
+    }
+  }
+
+  async function handleAiPromptSubmit(e) {
+    e.preventDefault()
+    setAiError('')
+    if (!aiPrompt.trim() || aiPrompt.trim().length < 3) {
+      setAiError('Describe the chart you want to create (e.g., "Average final % by school").')
+      return
+    }
+    setAiLoading(true)
+    try {
+      const res = await customAnalyticsApi.aiDraftChart(aiPrompt.trim())
+      setAiDraft(res)
+    } catch (err) {
+      setAiDraft(null)
+      setAiError(err.message || 'Unable to generate chart from prompt.')
+    } finally {
+      setAiLoading(false)
+    }
+  }
+
+  async function handlePinAiDraft() {
+    if (!aiDraft) return
+    setError('')
+    try {
+      const canShared = Boolean(metadata?.permissions?.can_publish_shared)
+      const created = await customAnalyticsApi.createWidget({
+        title: aiDraft.title,
+        description: aiDraft.description || '',
+        spec: aiDraft.spec,
+        visibility: canShared ? 'shared' : 'private',
+        layout_width: aiDraft.layout_width || 'half',
+        is_pinned: true,
+      })
+      setWidgets((prev) => [...prev, created])
+      setAiDraft(null)
+      setAiPrompt('')
+      flashNotice(`Pinned AI chart "${created.title}" to Custom Dashboard`)
+    } catch (err) {
+      setAiError(err.message || 'Failed to pin AI chart.')
     }
   }
 
@@ -211,6 +268,151 @@ export default function CustomDashboardPage() {
           {error}
         </div>
       )}
+
+      {/* Ask AI to Build a Chart (Pluggable Local LLM VM) */}
+      <section style={{
+        marginBottom: 20, padding: '16px 18px', borderRadius: 14,
+        background: 'linear-gradient(135deg, rgba(99,102,241,0.11), rgba(6,182,212,0.08))',
+        border: '1px solid rgba(129,140,248,0.32)',
+      }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 12.5, fontWeight: 800, color: '#e0e7ff' }}>
+              ✨ Ask AI to Build a Chart
+            </span>
+            <span style={{
+              fontSize: 10, fontWeight: 700, padding: '2px 8px', borderRadius: 999,
+              background: llmStatus?.configured ? 'rgba(34,197,94,0.18)' : 'rgba(99,102,241,0.2)',
+              color: llmStatus?.configured ? '#86efac' : '#c7d2fe',
+              border: `1px solid ${llmStatus?.configured ? 'rgba(34,197,94,0.4)' : 'rgba(129,140,248,0.35)'}`,
+            }}>
+              {llmStatus?.mode_label || 'Smart Local Prompt Mode (LLM VM Standby)'}
+            </span>
+          </div>
+          <span style={{ fontSize: 11, color: 'var(--text-3)' }}>
+            Privacy-safe: zero faculty PII leaves PBAS · strictly scope-enforced
+          </span>
+        </div>
+
+        <form onSubmit={handleAiPromptSubmit} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <input
+            type="text"
+            value={aiPrompt}
+            onChange={(e) => { setAiPrompt(e.target.value); setAiError('') }}
+            placeholder='e.g., "Show average final percentage by school as a horizontal bar for 2026-2027"'
+            maxLength={600}
+            style={{
+              flex: 1, minWidth: 260, padding: '9px 13px', borderRadius: 9, fontSize: 12.5,
+              color: 'var(--text-1)', background: 'var(--bg-2)',
+              border: '1px solid var(--border-2)', outline: 'none',
+            }}
+          />
+          <button
+            type="submit"
+            disabled={aiLoading}
+            style={{
+              padding: '9px 16px', borderRadius: 9, border: 'none', fontSize: 12.5, fontWeight: 700,
+              background: 'linear-gradient(135deg, #8b5cf6, #06b6d4)', color: '#fff',
+              cursor: aiLoading ? 'not-allowed' : 'pointer', opacity: aiLoading ? 0.65 : 1,
+            }}
+          >
+            {aiLoading ? 'Generating…' : 'Generate Graph'}
+          </button>
+        </form>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 9 }}>
+          <span style={{ fontSize: 10.5, color: 'var(--text-3)', fontWeight: 600 }}>Try:</span>
+          {AI_EXAMPLES.map((ex) => (
+            <button
+              key={ex}
+              type="button"
+              onClick={() => setAiPrompt(ex)}
+              style={{
+                padding: '3px 9px', borderRadius: 999, fontSize: 10.5, fontWeight: 600,
+                background: 'rgba(255,255,255,0.05)', border: '1px solid var(--border)',
+                color: 'var(--text-2)', cursor: 'pointer',
+              }}
+            >
+              {ex}
+            </button>
+          ))}
+        </div>
+
+        {aiError && (
+          <div style={{
+            marginTop: 10, padding: '9px 12px', borderRadius: 8, fontSize: 12, color: '#fca5a5',
+            background: 'var(--red-dim)', border: '1px solid rgba(239,68,68,0.35)',
+          }}>
+            {aiError}
+          </div>
+        )}
+
+        {aiDraft && (
+          <div style={{
+            marginTop: 14, padding: 16, borderRadius: 12,
+            background: 'var(--surface)', border: '1px solid rgba(34,211,238,0.4)',
+            display: 'flex', flexDirection: 'column', gap: 12,
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.7, color: '#22d3ee' }}>
+                  AI-Generated Preview · {(aiDraft.spec?.dataset || '').replace(/_/g, ' ')} · {aiDraft.spec?.chart_type}
+                </div>
+                <h3 style={{ fontSize: 15.5, fontWeight: 800, color: 'var(--text-1)', margin: '2px 0 0' }}>
+                  {aiDraft.title}
+                </h3>
+                {aiDraft.description && (
+                  <p style={{ fontSize: 11.5, color: 'var(--text-3)', marginTop: 2 }}>{aiDraft.description}</p>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={handlePinAiDraft}
+                  style={{
+                    padding: '7px 13px', borderRadius: 8, border: 'none', fontSize: 12, fontWeight: 700,
+                    background: 'linear-gradient(135deg, #10b981, #06b6d4)', color: '#fff', cursor: 'pointer',
+                  }}
+                >
+                  ✓ Pin to Dashboard
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    openNewBuilder({
+                      title: aiDraft.title,
+                      description: aiDraft.description,
+                      layout_width: aiDraft.layout_width || 'half',
+                      spec: aiDraft.spec,
+                    })
+                    setAiDraft(null)
+                  }}
+                  style={{
+                    padding: '7px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600,
+                    background: 'var(--surface-2)', border: '1px solid var(--border-2)',
+                    color: 'var(--text-1)', cursor: 'pointer',
+                  }}
+                >
+                  Customize in Studio
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAiDraft(null)}
+                  style={{
+                    padding: '7px 10px', borderRadius: 8, fontSize: 12, fontWeight: 600,
+                    background: 'transparent', border: '1px solid var(--border)',
+                    color: 'var(--text-3)', cursor: 'pointer',
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <CustomWidgetRenderer data={aiDraft.preview} chartType={aiDraft.spec?.chart_type} />
+          </div>
+        )}
+      </section>
 
       {/* Empty State with 1-Click Starter Templates */}
       {!loading && widgets.length === 0 && (
