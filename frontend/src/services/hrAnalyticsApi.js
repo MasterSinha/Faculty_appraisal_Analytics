@@ -90,4 +90,51 @@ export const hrAnalyticsApi = {
     a.remove()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   },
+
+  async getEmployeeDossier(email, academicYear = '') {
+    const res = await fetch(
+      `${API_BASE_URL}/api/v1/analytics/hr/dossier${buildQuery({ email, academic_year: academicYear })}`,
+      { headers: authHeaders() },
+    )
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new Error(data.detail || `Failed to load employee dossier (HTTP ${res.status})`)
+    }
+    return data
+  },
+
+  async getDynamicFormsReport(filters = {}) {
+    const res = await fetch(
+      `${API_BASE_URL}/api/v1/analytics/hr/dynamic-forms${buildQuery(filters)}`,
+      { headers: authHeaders() },
+    )
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new Error(data.detail || `Failed to load Dynamic Form Analytics (HTTP ${res.status})`)
+    }
+    return data
+  },
+
+  async exportDynamicFormsReport(format = 'xlsx', filters = {}) {
+    const res = await fetch(
+      `${API_BASE_URL}/api/v1/analytics/hr/dynamic-forms/export${buildQuery({ ...filters, format })}`,
+      { headers: authHeaders() },
+    )
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      throw new Error(data.detail || `Dynamic Form export failed (HTTP ${res.status})`)
+    }
+    const blob = await res.blob()
+    const fam = (filters.form_family || 'dynamic_form').replace('/', '-')
+    const yr = (filters.academic_year || 'all').replace('/', '-')
+    const ext = format === 'csv' ? 'csv' : 'xlsx'
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `PBAS_DynamicForm_${fam}_${yr}.${ext}`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  },
 }

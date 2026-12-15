@@ -581,6 +581,23 @@ class HrAnalyticsRepository:
             "total_non_submitters": len(non_submitters),
         }
 
+        yoy_pairs = [
+            (r["final_score"], r["prev_year_score"], r["yoy_delta"])
+            for r in teaching_rows
+            if r["yoy_delta"] is not None and r["prev_year_score"] is not None
+        ]
+        yoy_comparison = {
+            "current_year": selected_year,
+            "previous_year": prev_year,
+            "comparable_count": len(yoy_pairs),
+            "improved_count": sum(1 for _, _, d in yoy_pairs if d > 0.5),
+            "declined_count": sum(1 for _, _, d in yoy_pairs if d < -0.5),
+            "steady_count": sum(1 for _, _, d in yoy_pairs if -0.5 <= d <= 0.5),
+            "avg_current_score": round(sum(c for c, _, _ in yoy_pairs) / len(yoy_pairs), 1) if yoy_pairs else 0.0,
+            "avg_previous_score": round(sum(p for _, p, _ in yoy_pairs) / len(yoy_pairs), 1) if yoy_pairs else 0.0,
+            "avg_delta": round(sum(d for _, _, d in yoy_pairs) / len(yoy_pairs), 1) if yoy_pairs else 0.0,
+        }
+
         return {
             "academic_year": selected_year,
             "previous_year": prev_year,
@@ -592,6 +609,7 @@ class HrAnalyticsRepository:
                 "bands": list(band_counts.keys()),
             },
             "kpis": kpis,
+            "yoy_comparison": yoy_comparison,
             "band_distribution": band_counts,
             "schools_summary": schools_summary,
             "forms_summary": forms_summary,
@@ -599,4 +617,632 @@ class HrAnalyticsRepository:
             "non_teaching_scoreboard": non_teaching_rows,
             "bottlenecks": bottlenecks,
             "non_submitters": non_submitters,
+        }
+
+    def get_employee_dossier(self, email: str, academic_year: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """Detailed single-employee HR dossier (Teaching built-in/dynamic or Non-Teaching)."""
+        target = (email or "").strip().lower()
+        if not target:
+            return None
+
+        t_users = self._table("faculty_profiles", "users")
+        t_schools = self._table("schools")
+        t_decls = self._table("declarations")
+        t_revs = self._table("appraisal_reviews")
+        t_snaps = self._table("appraisal_snapshots")
+        t_fsd = self._table("form_section_definitions")
+        t_csr = self._table("custom_section_rows")
+        t_docs = self._table("appraisal_documents")
+        t_nt = self._table("non_teaching_appraisals")
+
+        user = next(
+            (u for u in self._rows(t_users) if str(u.get("email") or "").strip().lower() == target),
+            None,
+        )
+        if not user:
+            return None
+
+        role = str(user.get("appraisal_role") or "").strip().lower()
+        school = str(user.get("school") or "")
+        is_nt = role in NON_TEACHING_ROLES
+
+        # Load matching records for this employee
+        decls = [
+            d for d in self._rows(t_decls)
+            if str(d.get("faculty_email") or "").strip().lower() == target
+        ]
+        revs = [
+            r for r in self._rows(t_revs)
+            if str(r.get("faculty_email") or "").strip().lower() == target
+        ]
+        snaps = [
+            s for s in self._rows(t_snaps)
+            if str(s.get("faculty_email") or "").strip().lower() == target
+        ]
+        csrs = [
+            c for c in self._rows(t_csr)
+            if str(c.get("faculty_email") or "").strip().lower() == target
+        ]
+        docs = [
+            d for d in self._rows(t_docs)
+            if str(d.get("faculty_email") or d.get("uploaded_by") or "").strip().lower() == target
+        ]
+        nts = [
+            n for n in self._rows(t_nt)
+            if str(n.get("staff_email") or n.get("email") or "").strip().lower() == target
+        ]
+
+        # Determine available years & selected year
+        yr_set = set()
+        for coll in (decls, snaps, nts):
+            for item in coll:
+                if item.get("academic_year"):
+                    yr_set.add(str(item["academic_year"]))
+        available_years = sorted(yr_set, reverse=True)
+        selected_year = (
+            academic_year
+            if (academic_year and (academic_year in yr_set or not yr_set))
+            else (available_years[0] if available_years else "2026-2027")
+        )
+
+        profile = {
+            "email": target,
+            "full_name": str(user.get("full_name") or target),
+            "employee_id": str(user.get("employee_id") or ""),
+            "school": school or ("Non-Teaching" if is_nt else "Unassigned"),
+            "department": str(user.get("department") or "—"),
+            "designation": str(user.get("designation") or role.title()),
+            "role": role,
+            "staff_type": "Non-Teaching" if is_nt else "Teaching",
+        }
+
+        if is_nt:
+            nt_cur = next((n for n in nts if str(n.get("academic_year")) == selected_year), None)
+            history = []
+            for n in sorted(nts, key=lambda x: str(x.get("academic_year") or ""), reverse=True):
+                final_s = (
+                    _safe_float(n.get("vc_total"))
+                    or _safe_float(n.get("registrar_total"))
+                    or _safe_float(n.get("ro_total"))
+                    or _safe_float(n.get("self_total"))
+                )
+                history.append({
+                    "academic_year": str(n.get("academic_year") or ""),
+                    "status": str(n.get("status") or "Draft"),
+                    "self_score": round(_safe_float(n.get("self_total")), 2),
+                    "final_score": round(final_s, 2),
+                    "form_label": "Non-Teaching Appraisal",
+                })
+            reviews_list = []
+            if nt_cur:
+                for tier, sc_key, rem_key in (
+                    ("Reporting Officer", "ro_total", "ro_remarks"),
+                    ("Registrar", "registrar_total", "registrar_remarks"),
+                    ("Vice Chancellor", "vc_total", "vc_remarks"),
+                ):
+                    sc = _safe_float(nt_cur.get(sc_key))
+                    rem = str(nt_cur.get(rem_key) or "").strip()
+                    if sc > 0 or rem:
+                        reviews_list.append({
+                            "reviewer_role": tier,
+                            "reviewer_email": "",
+                            "total_score": round(sc, 2) if sc > 0 else None,
+                            "remarks": rem,
+                            "status": str(nt_cur.get("status") or ""),
+                        })
+            self_t = round(_safe_float(nt_cur.get("self_total")), 2) if nt_cur else 0.0
+            final_t = round(
+                (
+                    _safe_float(nt_cur.get("vc_total"))
+                    or _safe_float(nt_cur.get("registrar_total"))
+                    or _safe_float(nt_cur.get("ro_total"))
+                    or self_t
+                ),
+                2,
+            ) if nt_cur else 0.0
+            return {
+                "profile": profile,
+                "academic_year": selected_year,
+                "available_years": available_years,
+                "status": str(nt_cur.get("status") or "Not Submitted") if nt_cur else "Not Submitted",
+                "form_family": "non_teaching",
+                "form_label": "Non-Teaching Appraisal",
+                "is_dynamic_form": False,
+                "scores": {
+                    "self_score": self_t,
+                    "self_max": 100.0,
+                    "final_score": final_t,
+                    "final_pct": round(min(100.0, final_t), 1) if final_t > 0 else 0.0,
+                    "part_a": None, "part_b": None, "part_c": None, "part_d": None,
+                },
+                "dynamic_parts": [],
+                "dynamic_sections": [],
+                "reviews": reviews_list,
+                "proof_count": sum(1 for d in docs if str(d.get("academic_year") or selected_year) == selected_year),
+                "year_history": history,
+            }
+
+        # Teaching Faculty Dossier
+        schools_by_code = {str(s.get("code") or "").strip().lower(): s for s in self._rows(t_schools)}
+        sch_obj = schools_by_code.get(school.lower())
+        fsd_rows = self._rows(t_fsd)
+        fsd_by_family: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        family_labels: Dict[str, str] = {}
+        for s in fsd_rows:
+            if s.get("is_active") is False:
+                continue
+            fam = str(s.get("form_family") or "standard").strip()
+            fsd_by_family[fam].append(s)
+            if fam.startswith("custom_") and fam not in family_labels:
+                if s.get("form_label"):
+                    family_labels[fam] = str(s["form_label"]).strip()
+
+        decl = next((d for d in decls if str(d.get("academic_year")) == selected_year), None)
+        snap_rec = next((s for s in snaps if str(s.get("academic_year")) == selected_year), None)
+        snap = (_parse_json(snap_rec.get("payload")) or {}) if snap_rec else {}
+        snap_form = snap.get("form") if isinstance(snap.get("form"), dict) else {}
+        snap_totals = snap.get("totals") if isinstance(snap.get("totals"), dict) else {}
+        yr_csrs = [c for c in csrs if str(c.get("academic_year")) == selected_year]
+        yr_revs = [r for r in revs if str(r.get("academic_year")) == selected_year]
+
+        snap_fam = snap.get("form_family") or snap_form.get("form_family") or snap_totals.get("form_family")
+        if snap_fam:
+            form_family = str(snap_fam).strip()
+        elif selected_year == "2025-2026":
+            form_family = "creative" if (sch_obj and sch_obj.get("default_form") == "creative") else "standard"
+        elif sch_obj and sch_obj.get("default_form"):
+            form_family = str(sch_obj["default_form"]).strip()
+        else:
+            form_family = "standard"
+
+        dyn_secs = sorted(
+            [s for s in fsd_by_family.get(form_family, []) if not s.get("storage_table")],
+            key=lambda x: (str(x.get("part") or ""), int(x.get("display_order") or 0), str(x.get("code") or "")),
+        )
+        is_dynamic = bool(form_family not in ("standard", "creative") and (form_family.startswith("custom_") or dyn_secs))
+        form_label = (
+            family_labels.get(form_family)
+            or (sch_obj.get("form_label") if (sch_obj and sch_obj.get("default_form") == form_family and sch_obj.get("form_label")) else None)
+            or ("Creative Appraisal" if form_family == "creative" else ("Standard Appraisal" if form_family == "standard" else form_family))
+        )
+
+        # Build dynamic section breakdown
+        dynamic_sections = []
+        dynamic_parts = []
+        if is_dynamic:
+            rows_by_code: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+            for cr in yr_csrs:
+                rows_by_code[str(cr.get("section_code") or "")].append(cr)
+
+            part_agg: Dict[str, Dict[str, Any]] = {}
+            for sec in dyn_secs:
+                code = str(sec.get("code") or "")
+                pname = str(sec.get("part") or "Part A")
+                sec_max = _safe_float(sec.get("max_marks"))
+                sec_rows = rows_by_code.get(code, [])
+                sec_score = round(sum(_safe_float(r.get("score")) for r in sec_rows), 2)
+                if sec_max > 0:
+                    sec_score = min(sec_score, sec_max)
+                dynamic_sections.append({
+                    "code": code,
+                    "title": str(sec.get("title") or code),
+                    "part": pname,
+                    "field_type": str(sec.get("field_type") or "table"),
+                    "registrar_part": bool(sec.get("registrar_part")),
+                    "row_count": len(sec_rows),
+                    "score": sec_score,
+                    "max_marks": sec_max,
+                })
+                if pname not in part_agg:
+                    part_agg[pname] = {"part": pname, "score": 0.0, "max": 0.0, "registrar_part": bool(sec.get("registrar_part"))}
+                part_agg[pname]["score"] = round(part_agg[pname]["score"] + sec_score, 2)
+                part_agg[pname]["max"] = round(part_agg[pname]["max"] + sec_max, 2)
+
+            dynamic_parts = (
+                snap_totals["partTotals"]
+                if isinstance(snap_totals.get("partTotals"), list) and snap_totals["partTotals"]
+                else list(part_agg.values())
+            )
+            self_max = _safe_float(snap_totals.get("grandMax")) or sum(_safe_float(p.get("max")) for p in dynamic_parts) or 100.0
+        elif form_family == "creative":
+            self_max = 500.0
+        else:
+            self_max = 370.0
+
+        self_score = _safe_float(decl.get("grand_total")) if decl else _safe_float(snap_totals.get("grandTotal"))
+        if self_score > self_max and not is_dynamic:
+            self_max = 575.0
+
+        rev_by_role = {str(r.get("reviewer_role") or "").strip().lower(): r for r in yr_revs}
+        tier_order = ("hod", "center_head", "director", "dean", "registrar", "vc")
+        reviews_list = []
+        for role_k in tier_order:
+            r = rev_by_role.get(role_k)
+            if not r:
+                continue
+            sc = _safe_float(r.get("part_d_score") if role_k == "registrar" else r.get("total_score"))
+            reviews_list.append({
+                "reviewer_role": role_k.replace("_", " ").title() if role_k != "vc" else "VC",
+                "reviewer_email": str(r.get("reviewer_email") or ""),
+                "total_score": round(sc, 2) if sc > 0 else None,
+                "remarks": str(r.get("remarks") or r.get("comments") or r.get("feedback") or "").strip(),
+                "status": str(r.get("status") or ""),
+                "updated_at": str(r.get("updated_at") or r.get("created_at") or ""),
+            })
+
+        latest_rev = next(
+            (
+                _safe_float(rev_by_role[rk].get("total_score"))
+                for rk in ("vc", "dean", "director", "center_head", "hod")
+                if rk in rev_by_role and _safe_float(rev_by_role[rk].get("total_score")) > 0
+            ),
+            None,
+        )
+        final_score = latest_rev if latest_rev is not None else self_score
+        final_pct = round(min(100.0, (final_score / self_max) * 100.0), 1) if (self_max > 0 and final_score > 0) else 0.0
+        status = str(decl.get("status")) if decl and decl.get("status") else ("Draft" if snap else "Not Submitted")
+
+        # Multi-year history
+        year_history = []
+        for yr in available_years:
+            d_y = next((d for d in decls if str(d.get("academic_year")) == yr), None)
+            r_y = {str(r.get("reviewer_role") or "").strip().lower(): r for r in revs if str(r.get("academic_year")) == yr}
+            s_y_rec = next((s for s in snaps if str(s.get("academic_year")) == yr), None)
+            s_y = (_parse_json(s_y_rec.get("payload")) or {}) if s_y_rec else {}
+            s_y_tot = s_y.get("totals") if isinstance(s_y.get("totals"), dict) else {}
+            self_y = _safe_float(d_y.get("grand_total")) if d_y else _safe_float(s_y_tot.get("grandTotal"))
+            rev_y = next(
+                (
+                    _safe_float(r_y[rk].get("total_score"))
+                    for rk in ("vc", "dean", "director", "center_head", "hod")
+                    if rk in r_y and _safe_float(r_y[rk].get("total_score")) > 0
+                ),
+                None,
+            )
+            year_history.append({
+                "academic_year": yr,
+                "status": str(d_y.get("status") or "Draft") if d_y else ("Draft" if s_y else "Not Submitted"),
+                "self_score": round(self_y, 2),
+                "final_score": round(rev_y if rev_y is not None else self_y, 2),
+                "form_label": str(s_y_tot.get("form_family") or s_y.get("form_family") or ("Standard" if yr == "2025-2026" else form_family)),
+            })
+
+        return {
+            "profile": profile,
+            "academic_year": selected_year,
+            "available_years": available_years,
+            "status": status,
+            "part_d_status": str(decl.get("part_d_status") or "pending") if decl else "pending",
+            "form_family": form_family,
+            "form_label": form_label,
+            "is_dynamic_form": is_dynamic,
+            "band": _performance_band(final_pct, status),
+            "scores": {
+                "self_score": round(self_score, 2),
+                "self_max": round(self_max, 1),
+                "final_score": round(final_score, 2),
+                "final_pct": final_pct,
+                "part_a": round(_safe_float((decl or {}).get("part_a_total") or snap_totals.get("partATotal")), 2) if (decl or snap_totals) else None,
+                "part_b": round(_safe_float((decl or {}).get("part_b_total") or snap_totals.get("partBTotal")), 2) if (decl or snap_totals) else None,
+                "part_c": round(_safe_float((decl or {}).get("part_c_total") or snap_totals.get("partCTotal")), 2) if (decl or snap_totals) else None,
+                "part_d": round(_safe_float((decl or {}).get("part_d_total") or snap_totals.get("partDTotal")), 2) if (decl or snap_totals) else None,
+            },
+            "dynamic_parts": dynamic_parts,
+            "dynamic_sections": dynamic_sections,
+            "reviews": reviews_list,
+            "proof_count": sum(1 for d in docs if str(d.get("academic_year") or selected_year) == selected_year),
+            "year_history": year_history,
+        }
+
+    def get_dynamic_forms_report(
+        self,
+        academic_year: Optional[str] = None,
+        form_family: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Dedicated Dynamic Form Builder analytics: section-by-section scores, completion & faculty matrix."""
+        t_users = self._table("faculty_profiles", "users")
+        t_schools = self._table("schools")
+        t_configs = self._table("appraisal_config", "appraisal_configs")
+        t_decls = self._table("declarations")
+        t_revs = self._table("appraisal_reviews")
+        t_snaps = self._table("appraisal_snapshots")
+        t_fsd = self._table("form_section_definitions")
+        t_csr = self._table("custom_section_rows")
+        t_docs = self._table("appraisal_documents")
+
+        users_raw = self._rows(t_users)
+        schools_raw = self._rows(t_schools)
+        configs_raw = self._rows(t_configs)
+        decls_raw = self._rows(t_decls)
+        revs_raw = self._rows(t_revs)
+        snaps_raw = self._rows(t_snaps)
+        fsd_raw = self._rows(t_fsd)
+        csr_raw = self._rows(t_csr)
+        docs_raw = self._rows(t_docs)
+
+        # Resolve available years
+        year_set = set()
+        open_year = None
+        for c in configs_raw:
+            yr = c.get("academic_year")
+            if yr:
+                year_set.add(str(yr))
+                if c.get("is_open"):
+                    open_year = str(yr)
+        for coll in (decls_raw, snaps_raw, csr_raw):
+            for r in coll:
+                if r.get("academic_year"):
+                    year_set.add(str(r["academic_year"]))
+        available_years = sorted(year_set, reverse=True)
+        selected_year = (
+            academic_year
+            if (academic_year and academic_year != "all")
+            else (open_year or (available_years[0] if available_years else "2026-2027"))
+        )
+
+        # Group custom form definitions
+        custom_defs: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        family_labels: Dict[str, str] = {}
+        for s in fsd_raw:
+            if s.get("is_active") is False:
+                continue
+            fam = str(s.get("form_family") or "").strip()
+            if not fam or fam in ("standard", "creative"):
+                continue
+            if s.get("storage_table"):
+                continue
+            custom_defs[fam].append(s)
+            if fam not in family_labels and s.get("form_label"):
+                family_labels[fam] = str(s["form_label"]).strip()
+
+        schools_by_family: Dict[str, List[str]] = defaultdict(list)
+        schools_by_code: Dict[str, Dict[str, Any]] = {}
+        for sc in schools_raw:
+            code = str(sc.get("code") or "").strip()
+            df = str(sc.get("default_form") or "").strip()
+            if code:
+                schools_by_code[code.lower()] = sc
+            if df and df not in ("standard", "creative"):
+                if code:
+                    schools_by_family[df].append(code)
+                if df not in family_labels and sc.get("form_label"):
+                    family_labels[df] = str(sc["form_label"]).strip()
+
+        # Index declarations, snapshots, reviews, custom rows & docs for selected_year
+        decl_map = {
+            str(d.get("faculty_email") or "").strip().lower(): d
+            for d in decls_raw
+            if str(d.get("academic_year") or "") == selected_year
+        }
+        snap_map: Dict[str, Dict[str, Any]] = {}
+        for sn in snaps_raw:
+            if str(sn.get("academic_year") or "") != selected_year:
+                continue
+            em = str(sn.get("faculty_email") or "").strip().lower()
+            p = _parse_json(sn.get("payload"))
+            if em and isinstance(p, dict):
+                snap_map[em] = p
+
+        rev_map: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
+        for rv in revs_raw:
+            if str(rv.get("academic_year") or "") != selected_year:
+                continue
+            em = str(rv.get("faculty_email") or "").strip().lower()
+            rr = str(rv.get("reviewer_role") or "").strip().lower()
+            if em and rr:
+                rev_map[em][rr] = rv
+
+        csr_by_email: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        for cr in csr_raw:
+            if str(cr.get("academic_year") or "") != selected_year:
+                continue
+            em = str(cr.get("faculty_email") or "").strip().lower()
+            if em:
+                csr_by_email[em].append(cr)
+
+        doc_counts: Dict[str, int] = defaultdict(int)
+        for d in docs_raw:
+            if str(d.get("academic_year") or selected_year) != selected_year:
+                continue
+            em = str(d.get("faculty_email") or d.get("uploaded_by") or "").strip().lower()
+            if em:
+                doc_counts[em] += 1
+
+        all_families = sorted(set(custom_defs.keys()) | set(schools_by_family.keys()))
+        forms_catalog = []
+        faculty_by_family: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+
+        for u in users_raw:
+            em = str(u.get("email") or "").strip().lower()
+            role = str(u.get("appraisal_role") or "").strip().lower()
+            if not em or role in ("admin", "super_admin", "hr", "vc") or role in NON_TEACHING_ROLES:
+                continue
+            sch = str(u.get("school") or "")
+            sch_obj = schools_by_code.get(sch.lower())
+            snap = snap_map.get(em, {})
+            snap_form = snap.get("form") if isinstance(snap.get("form"), dict) else {}
+            snap_tot = snap.get("totals") if isinstance(snap.get("totals"), dict) else {}
+            eff_fam = str(
+                snap.get("form_family")
+                or snap_form.get("form_family")
+                or snap_tot.get("form_family")
+                or (sch_obj.get("default_form") if (sch_obj and selected_year != "2025-2026") else "")
+                or ""
+            ).strip()
+            if eff_fam and eff_fam not in ("standard", "creative"):
+                if role == "faculty" or em in decl_map or em in snap_map:
+                    faculty_by_family[eff_fam].append(u)
+
+        for fam in all_families:
+            secs = custom_defs.get(fam, [])
+            total_max = round(sum(_safe_float(s.get("max_marks")) for s in secs), 1)
+            f_users = faculty_by_family.get(fam, [])
+            submitted = sum(1 for u in f_users if str(u.get("email") or "").strip().lower() in decl_map)
+            forms_catalog.append({
+                "form_family": fam,
+                "label": family_labels.get(fam) or fam,
+                "schools": sorted(schools_by_family.get(fam, [])),
+                "section_count": len(secs),
+                "total_max_marks": total_max,
+                "faculty_count": len(f_users),
+                "submitted_count": submitted,
+            })
+
+        selected_family = (
+            form_family
+            if (form_family and form_family != "all" and form_family in all_families)
+            else (all_families[0] if all_families else None)
+        )
+
+        if not selected_family:
+            return {
+                "academic_year": selected_year,
+                "available_years": available_years,
+                "selected_form": None,
+                "forms_catalog": [],
+                "kpis": {"total_faculty": 0, "submitted": 0, "drafts": 0, "section_count": 0, "total_max_marks": 0.0, "avg_pct": 0.0, "total_entries": 0},
+                "parts_summary": [],
+                "sections_summary": [],
+                "faculty_matrix": [],
+            }
+
+        secs_sorted = sorted(
+            custom_defs.get(selected_family, []),
+            key=lambda x: (str(x.get("part") or ""), int(x.get("display_order") or 0), str(x.get("code") or "")),
+        )
+        total_max_marks = round(sum(_safe_float(s.get("max_marks")) for s in secs_sorted), 1) or 100.0
+        target_users = faculty_by_family.get(selected_family, [])
+
+        # Per-section aggregation + faculty matrix
+        sec_stats: Dict[str, Dict[str, Any]] = {}
+        for s in secs_sorted:
+            code = str(s.get("code") or "")
+            sec_stats[code] = {
+                "code": code,
+                "title": str(s.get("title") or code),
+                "part": str(s.get("part") or "Part A"),
+                "field_type": str(s.get("field_type") or "table"),
+                "max_marks": round(_safe_float(s.get("max_marks")), 1),
+                "registrar_part": bool(s.get("registrar_part")),
+                "faculty_filled": 0,
+                "total_rows": 0,
+                "_scores": [],
+            }
+
+        faculty_matrix = []
+        total_entries = 0
+        for u in target_users:
+            em = str(u.get("email") or "").strip().lower()
+            decl = decl_map.get(em)
+            snap = snap_map.get(em, {})
+            snap_tot = snap.get("totals") if isinstance(snap.get("totals"), dict) else {}
+            revs = rev_map.get(em, {})
+            u_csrs = csr_by_email.get(em, [])
+
+            rows_by_code: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+            for cr in u_csrs:
+                rows_by_code[str(cr.get("section_code") or "")].append(cr)
+
+            sec_scores: Dict[str, float] = {}
+            u_rows_total = 0
+            for s in secs_sorted:
+                code = str(s.get("code") or "")
+                s_rows = rows_by_code.get(code, [])
+                s_max = _safe_float(s.get("max_marks"))
+                raw_sum = round(sum(_safe_float(r.get("score")) for r in s_rows), 2)
+                capped = min(raw_sum, s_max) if s_max > 0 else raw_sum
+                sec_scores[code] = capped
+                u_rows_total += len(s_rows)
+                if s_rows:
+                    sec_stats[code]["faculty_filled"] += 1
+                    sec_stats[code]["total_rows"] += len(s_rows)
+                    sec_stats[code]["_scores"].append(capped)
+            total_entries += u_rows_total
+
+            self_score = _safe_float(decl.get("grand_total")) if decl else _safe_float(snap_tot.get("grandTotal"))
+            if self_score <= 0 and sec_scores:
+                self_score = round(sum(sec_scores.values()), 2)
+            latest_rev = next(
+                (
+                    _safe_float(revs[rk].get("total_score"))
+                    for rk in ("vc", "dean", "director", "center_head", "hod")
+                    if rk in revs and _safe_float(revs[rk].get("total_score")) > 0
+                ),
+                None,
+            )
+            final_score = latest_rev if latest_rev is not None else self_score
+            final_pct = round(min(100.0, (final_score / total_max_marks) * 100.0), 1) if (total_max_marks > 0 and final_score > 0) else 0.0
+            status = str(decl.get("status")) if decl and decl.get("status") else ("Draft" if (snap or u_csrs) else "Not Submitted")
+
+            faculty_matrix.append({
+                "email": em,
+                "full_name": str(u.get("full_name") or em),
+                "employee_id": str(u.get("employee_id") or ""),
+                "school": str(u.get("school") or "Unassigned"),
+                "department": str(u.get("department") or "—"),
+                "status": status,
+                "section_scores": sec_scores,
+                "total_rows": u_rows_total,
+                "self_score": round(self_score, 2),
+                "self_max": total_max_marks,
+                "final_score": round(final_score, 2),
+                "final_pct": final_pct,
+                "proof_count": doc_counts.get(em, 0),
+            })
+
+        faculty_matrix.sort(key=lambda r: (-r["final_pct"], r["full_name"]))
+
+        sections_summary = []
+        parts_agg: Dict[str, Dict[str, Any]] = {}
+        n_fac = len(target_users)
+        for st in sec_stats.values():
+            scores_list = st.pop("_scores")
+            avg_sc = round(sum(scores_list) / len(scores_list), 2) if scores_list else 0.0
+            max_seen = round(max(scores_list), 2) if scores_list else 0.0
+            st["avg_score"] = avg_sc
+            st["max_score_seen"] = max_seen
+            st["avg_pct"] = round((avg_sc / st["max_marks"]) * 100.0, 1) if st["max_marks"] > 0 else 0.0
+            st["completion_pct"] = round((st["faculty_filled"] / n_fac) * 100.0, 1) if n_fac > 0 else 0.0
+            sections_summary.append(st)
+
+            pname = st["part"]
+            if pname not in parts_agg:
+                parts_agg[pname] = {
+                    "part": pname, "section_count": 0, "max_marks": 0.0,
+                    "avg_score": 0.0, "registrar_part": st["registrar_part"],
+                }
+            parts_agg[pname]["section_count"] += 1
+            parts_agg[pname]["max_marks"] = round(parts_agg[pname]["max_marks"] + st["max_marks"], 1)
+            parts_agg[pname]["avg_score"] = round(parts_agg[pname]["avg_score"] + avg_sc, 2)
+
+        parts_summary = []
+        for p in parts_agg.values():
+            p["avg_pct"] = round((p["avg_score"] / p["max_marks"]) * 100.0, 1) if p["max_marks"] > 0 else 0.0
+            parts_summary.append(p)
+
+        submitted_n = sum(1 for r in faculty_matrix if r["status"].lower() not in ("not submitted", "draft"))
+        drafts_n = sum(1 for r in faculty_matrix if r["status"].lower() == "draft")
+        pcts = [r["final_pct"] for r in faculty_matrix if r["final_pct"] > 0]
+
+        return {
+            "academic_year": selected_year,
+            "available_years": available_years,
+            "selected_form": {
+                "form_family": selected_family,
+                "label": family_labels.get(selected_family) or selected_family,
+                "schools": sorted(schools_by_family.get(selected_family, [])),
+            },
+            "forms_catalog": forms_catalog,
+            "kpis": {
+                "total_faculty": n_fac,
+                "submitted": submitted_n,
+                "drafts": drafts_n,
+                "section_count": len(sections_summary),
+                "total_max_marks": total_max_marks,
+                "avg_pct": round(sum(pcts) / len(pcts), 1) if pcts else 0.0,
+                "total_entries": total_entries,
+            },
+            "parts_summary": parts_summary,
+            "sections_summary": sections_summary,
+            "faculty_matrix": faculty_matrix,
         }

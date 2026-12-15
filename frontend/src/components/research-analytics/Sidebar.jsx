@@ -10,6 +10,7 @@ const Icon = ({ d, size = 15 }) => (
 
 const ICONS = {
   'hr-executive':          <Icon d={['M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2','M9 5a2 2 0 0 1 4 0H9z','M9 12h6','M9 16h4']} />,
+  'hr-dynamic-forms':      <Icon d={['M12 2L2 7l10 5 10-5-10-5z','M2 17l10 5 10-5','M2 12l10 5 10-5']} />,
   'hr-non-teaching':       <Icon d={['M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2','M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8z','M23 21v-2a4 4 0 0 0-3-3.87']} />,
   'hr-bottlenecks':        <Icon d={['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z','M12 6v6l4 2']} />,
   overview:                <Icon d={['M3 3h7v7H3z','M14 3h7v7h-7z','M14 14h7v7h-7z','M3 14h7v7H3z']} />,
@@ -32,9 +33,10 @@ const navGroups = [
   {
     title: 'HR & Executive Reports',
     items: [
-      { id: 'hr-executive',    label: 'HR Executive Report' },
-      { id: 'hr-non-teaching', label: 'Non-Teaching Staff' },
-      { id: 'hr-bottlenecks',  label: 'Bottlenecks & Pending' },
+      { id: 'hr-executive',     label: 'HR Executive Report' },
+      { id: 'hr-dynamic-forms', label: 'Dynamic Form Analytics' },
+      { id: 'hr-non-teaching',  label: 'Non-Teaching Staff' },
+      { id: 'hr-bottlenecks',   label: 'Bottlenecks & Pending' },
     ],
   },
   {

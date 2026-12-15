@@ -89,3 +89,99 @@ def test_hr_executive_analytics_end_to_end():
     csv_res = client.get("/api/v1/analytics/hr/export?format=csv&academic_year=2026-2027", headers=hdr)
     assert csv_res.status_code == 200
     assert "faculty.dynamic.sub@demo.dypiu.ac.in" in csv_res.text
+
+    # 8. YoY comparison rollup present
+    assert "yoy_comparison" in rep
+    assert rep["yoy_comparison"]["comparable_count"] >= 1
+
+    # 9. Individual HR Employee Dossier (Dynamic Faculty, Standard Faculty, and Non-Teaching Staff)
+    dyn_dos = client.get(
+        "/api/v1/analytics/hr/dossier?email=faculty.dynamic.sub@demo.dypiu.ac.in&academic_year=2026-2027",
+        headers=hdr,
+    )
+    assert dyn_dos.status_code == 200, dyn_dos.text
+    dd = dyn_dos.json()
+    assert dd["is_dynamic_form"] is True
+    assert dd["form_family"] == "custom_sobb_2026"
+    assert len(dd["dynamic_sections"]) == 4
+    assert len(dd["year_history"]) >= 2
+
+    std_dos = client.get(
+        "/api/v1/analytics/hr/dossier?email=faculty.socsea5@demo.dypiu.ac.in&academic_year=2026-2027",
+        headers=hdr,
+    )
+    assert std_dos.status_code == 200, std_dos.text
+    sd = std_dos.json()
+    assert sd["is_dynamic_form"] is False
+    assert len(sd["reviews"]) >= 1
+
+    nt_dos = client.get(
+        "/api/v1/analytics/hr/dossier?email=staff.it@demo.dypiu.ac.in&academic_year=2026-2027",
+        headers=hdr,
+    )
+    assert nt_dos.status_code == 200, nt_dos.text
+    assert nt_dos.json()["profile"]["staff_type"] == "Non-Teaching"
+
+    # 10. Dedicated Dynamic Form Analytics endpoint & 2-sheet Excel + CSV export
+    df_res = client.get(
+        "/api/v1/analytics/hr/dynamic-forms?academic_year=2026-2027&form_family=custom_sobb_2026",
+        headers=hdr,
+    )
+    assert df_res.status_code == 200, df_res.text
+    df = df_res.json()
+    assert df["selected_form"]["form_family"] == "custom_sobb_2026"
+    assert df["kpis"]["section_count"] == 4
+    assert df["kpis"]["total_max_marks"] == 170.0
+    assert len(df["faculty_matrix"]) >= 2
+
+    df_xlsx = client.get(
+        "/api/v1/analytics/hr/dynamic-forms/export?format=xlsx&academic_year=2026-2027&form_family=custom_sobb_2026",
+        headers=hdr,
+    )
+    assert df_xlsx.status_code == 200
+    df_wb = load_workbook(BytesIO(df_xlsx.content))
+    assert df_wb.sheetnames == ["Section Analytics", "Faculty Score Matrix"]
+
+    df_csv = client.get(
+        "/api/v1/analytics/hr/dynamic-forms/export?format=csv&academic_year=2026-2027&form_family=custom_sobb_2026",
+        headers=hdr,
+    )
+    assert df_csv.status_code == 200
+    assert "faculty.dynamic.sub@demo.dypiu.ac.in" in df_csv.text
+
+    # 11. All legacy research/performance/completion endpoints pass on SQLite demo.db
+    legacy_endpoints = [
+        "/api/v1/analytics/research/dashboard",
+        "/api/v1/analytics/research/overview",
+        "/api/v1/analytics/research/faculty",
+        "/api/v1/analytics/research/trends",
+        "/api/v1/analytics/research/funding",
+        "/api/v1/analytics/research/filters",
+        "/api/v1/analytics/research/departments",
+        "/api/v1/analytics/research/insights",
+        "/api/v1/analytics/research/data-quality",
+        "/api/v1/analytics/research/books",
+        "/api/v1/analytics/research/publications",
+        "/api/v1/analytics/research/patents",
+        "/api/v1/analytics/research/projects",
+        "/api/v1/analytics/research/guidance",
+        "/api/v1/analytics/research/conferences-awards",
+        "/api/v1/analytics/research/innovation-pipeline",
+        "/api/v1/analytics/research/faculty-performance",
+        "/api/v1/analytics/research/department-performance",
+        "/api/v1/analytics/research/school-performance?academic_year=2026-2027",
+        "/api/v1/analytics/research/teaching-research-balance",
+        "/api/v1/analytics/research/appraisal-completion?academic_year=2026-2027",
+        "/api/v1/analytics/research/export?format=csv",
+        "/api/v1/analytics/research/export?format=xlsx",
+    ]
+    for ep in legacy_endpoints:
+        r = client.get(ep, headers=hdr)
+        assert r.status_code == 200, f"{ep} failed with {r.status_code}: {r.text[:200]}"
+
+    # Verify SoBB (Dynamic Form school) has non-zero activity in School Performance for 2026-2027
+    sp = client.get("/api/v1/analytics/research/school-performance?academic_year=2026-2027", headers=hdr).json()
+    sobb_row = next((s for s in sp.get("items", []) if s.get("school") == "SoBB"), None)
+    assert sobb_row is not None
+    assert sobb_row["total_output"] > 0
+    assert sobb_row["dynamic_entries"] > 0

@@ -160,3 +160,49 @@ def build_hr_excel_workbook(report: Dict[str, Any]) -> bytes:
     out = BytesIO()
     wb.save(out)
     return out.getvalue()
+
+
+def build_dynamic_form_excel_workbook(report: Dict[str, Any]) -> bytes:
+    """Build a 2-sheet Excel pack for Dynamic Form Builder analytics."""
+    wb = Workbook()
+    sel = report.get("selected_form") or {}
+    yr = report.get("academic_year") or "All"
+    sections = report.get("sections_summary") or []
+    matrix = report.get("faculty_matrix") or []
+
+    ws1 = wb.active
+    ws1.title = "Section Analytics"
+    ws1.append([f"Dynamic Form Analytics — {sel.get('label', 'N/A')} (AY {yr})"])
+    ws1["A1"].font = Font(bold=True, size=13, color="0F2942")
+    ws1.append([])
+    ws1.append([
+        "Part", "Section Code", "Section Title", "Field Type", "Registrar Only",
+        "Max Marks", "Faculty Filled", "Completion %", "Total Entries", "Avg Score", "Max Score Seen", "Avg %",
+    ])
+    for s in sections:
+        ws1.append([
+            s["part"], s["code"], s["title"], s["field_type"], "Yes" if s["registrar_part"] else "No",
+            s["max_marks"], s["faculty_filled"], s["completion_pct"], s["total_rows"],
+            s["avg_score"], s["max_score_seen"], s["avg_pct"],
+        ])
+    _style_sheet(ws1, header_row_idx=3)
+
+    ws2 = wb.create_sheet("Faculty Score Matrix")
+    sec_headers = [f"{s['title']} (/{s['max_marks']})" for s in sections]
+    ws2.append([
+        "Employee ID", "Faculty Name", "Email", "School", "Department", "Status",
+        *sec_headers,
+        "Total Entries", "Proof Files", "Self Score", "Max Marks", "Final Score", "Final %",
+    ])
+    for r in matrix:
+        sc_map = r.get("section_scores") or {}
+        ws2.append([
+            r["employee_id"], r["full_name"], r["email"], r["school"], r["department"], r["status"],
+            *[sc_map.get(s["code"], 0) for s in sections],
+            r["total_rows"], r["proof_count"], r["self_score"], r["self_max"], r["final_score"], r["final_pct"],
+        ])
+    _style_sheet(ws2, header_row_idx=1)
+
+    out = BytesIO()
+    wb.save(out)
+    return out.getvalue()

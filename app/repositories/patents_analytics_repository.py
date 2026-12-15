@@ -1,7 +1,7 @@
 import datetime
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
-from sqlalchemy import Table, and_, case, distinct, func, or_, select, text
+from sqlalchemy import Table, and_, case, distinct, func, or_, select, text, String, cast
 from sqlalchemy.orm import Session
 
 from app.core.constants import (
@@ -207,7 +207,7 @@ class PatentsAnalyticsRepository:
         clauses.append(func.trim(p_title_col) != "")
 
         if filters.get("academic_year") and p_year in patent_table.c:
-            clauses.append(func.cast(patent_table.c[p_year], text("VARCHAR")) == str(filters["academic_year"]))
+            clauses.append(cast(patent_table.c[p_year], String) == str(filters["academic_year"]))
 
         if filters.get("school") and f_school in faculty_table.c:
             clauses.append(faculty_table.c[f_school] == filters["school"])

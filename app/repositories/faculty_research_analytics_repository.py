@@ -663,7 +663,7 @@ class FacultyResearchAnalyticsRepository:
         if not self._has_active_filters(filters):
             try:
                 base_mv = "WITH summary AS (SELECT * FROM mv_research_department_summary)"
-                return self._paginate(base_mv, "SELECT *, ROUND((research_active_faculty::numeric / NULLIF(total_active_faculty, 0)) * 100, 2) AS publication_participation_percentage FROM summary ORDER BY journal_publications DESC", {}, page, page_size)
+                return self._paginate(base_mv, "SELECT *, ROUND(CAST((research_active_faculty * 100.0) / NULLIF(total_active_faculty, 0) AS NUMERIC), 2) AS publication_participation_percentage FROM summary ORDER BY journal_publications DESC", {}, page, page_size)
             except Exception:
                 self.db.rollback()
 
@@ -721,7 +721,7 @@ class FacultyResearchAnalyticsRepository:
                 GROUP BY COALESCE(NULLIF(TRIM(fp.school), ''), 'Unassigned'), COALESCE(NULLIF(TRIM(fp.department), ''), COALESCE(NULLIF(TRIM(fp.school), ''), 'Unassigned') || ' (No department mapped)')
             )
         """
-        return self._paginate(base, "SELECT *, ROUND((faculty_who_published_papers::numeric / NULLIF(total_active_faculty, 0)) * 100, 2) AS publication_participation_percentage FROM summary ORDER BY journal_publications DESC", params, page, page_size)
+        return self._paginate(base, "SELECT *, ROUND(CAST((faculty_who_published_papers * 100.0) / NULLIF(total_active_faculty, 0) AS NUMERIC), 2) AS publication_participation_percentage FROM summary ORDER BY journal_publications DESC", params, page, page_size)
 
     def schools(self, filters: dict[str, Any], page: int, page_size: int) -> dict[str, Any]:
         """School summary with MV acceleration."""
@@ -776,7 +776,7 @@ class FacultyResearchAnalyticsRepository:
                 GROUP BY COALESCE(NULLIF(TRIM(fp.school), ''), 'Unassigned')
             )
         """
-        return self._paginate(base, "SELECT *, ROUND((faculty_who_published_papers::numeric / NULLIF(total_active_faculty, 0)) * 100, 2) AS participation_rate FROM summary ORDER BY journal_publications DESC", params, page, page_size)
+        return self._paginate(base, "SELECT *, ROUND(CAST((faculty_who_published_papers * 100.0) / NULLIF(total_active_faculty, 0) AS NUMERIC), 2) AS participation_rate FROM summary ORDER BY journal_publications DESC", params, page, page_size)
 
     def faculty(self, filters: dict[str, Any], page: int, page_size: int) -> dict[str, Any]:
         """Faculty records summary."""
@@ -852,7 +852,7 @@ class FacultyResearchAnalyticsRepository:
                 text_search_targets = []
                 for candidate in ("title", "paper_title", "book", "book_title", "details", "journal_name", "scholar_name", "project_title", "award_name"):
                     if candidate in tbl_cols:
-                        text_search_targets.append(f"LOWER(t.{candidate}::text) LIKE :search")
+                        text_search_targets.append(f"LOWER(CAST(t.{candidate} AS TEXT)) LIKE :search")
                 
                 search_targets_str = " OR ".join(text_search_targets)
                 if search_targets_str:
@@ -1249,19 +1249,19 @@ class FacultyResearchAnalyticsRepository:
         where_t, params = self._where(filters, alias="fp", activity_alias="t")
         sql = text(f"""
             WITH year_union AS (
-                SELECT t.academic_year::text AS academic_year, 'pub' AS type, 0::numeric AS amount
+                SELECT CAST(t.academic_year AS TEXT) AS academic_year, 'pub' AS type, 0.0 AS amount
                 FROM journal_publications t JOIN faculty_profiles fp ON LOWER(TRIM(fp.email)) = LOWER(TRIM(t.faculty_email))
                 WHERE fp.is_active = TRUE AND {valid_condition_for_table("t", "journal_publications")} {where_t}
                 UNION ALL
-                SELECT t.academic_year::text AS academic_year, 'book' AS type, 0::numeric AS amount
+                SELECT CAST(t.academic_year AS TEXT) AS academic_year, 'book' AS type, 0.0 AS amount
                 FROM book_publications t JOIN faculty_profiles fp ON LOWER(TRIM(fp.email)) = LOWER(TRIM(t.faculty_email))
                 WHERE fp.is_active = TRUE AND {valid_condition_for_table("t", "book_publications")} {where_t}
                 UNION ALL
-                SELECT t.academic_year::text AS academic_year, 'patent' AS type, 0::numeric AS amount
+                SELECT CAST(t.academic_year AS TEXT) AS academic_year, 'patent' AS type, 0.0 AS amount
                 FROM patents t JOIN faculty_profiles fp ON LOWER(TRIM(fp.email)) = LOWER(TRIM(t.faculty_email))
                 WHERE fp.is_active = TRUE AND {valid_condition_for_table("t", "patents")} {where_t}
                 UNION ALL
-                SELECT t.academic_year::text AS academic_year, 'proj' AS type, COALESCE(t.amount, 0) AS amount
+                SELECT CAST(t.academic_year AS TEXT) AS academic_year, 'proj' AS type, COALESCE(t.amount, 0) AS amount
                 FROM (SELECT faculty_email, title, amount, NULL AS academic_year FROM research_projects UNION ALL SELECT faculty_email, title, amount, NULL AS academic_year FROM external_research_projects) t
                 JOIN faculty_profiles fp ON LOWER(TRIM(fp.email)) = LOWER(TRIM(t.faculty_email))
                 WHERE fp.is_active = TRUE AND {valid_condition_for_table("t", "research_projects")} {where_t}
@@ -1380,7 +1380,7 @@ class FacultyResearchAnalyticsRepository:
 
     def _distinct(self, table: str, column: str) -> list[Any]:
         try:
-            sql = text(f"SELECT DISTINCT {column} FROM {table} WHERE NULLIF(TRIM({column}::text), '') IS NOT NULL ORDER BY {column}")
+            sql = text(f"SELECT DISTINCT {column} FROM {table} WHERE NULLIF(TRIM(CAST({column} AS TEXT)), '') IS NOT NULL ORDER BY {column}")
             return [row[0] for row in self.db.execute(sql).all()]
         except Exception:
             self.db.rollback()

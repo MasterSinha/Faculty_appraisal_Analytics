@@ -228,12 +228,22 @@ export function useResearchAnalytics() {
     return () => window.clearTimeout(timeoutId)
   }, [refresh])
 
-  const exportCsv = useCallback(() => {
-    window.location.href = researchAnalyticsApi.exportUrl({ ...sanitizeFilters(filters), format: 'csv' })
+  const exportCsv = useCallback(async () => {
+    try {
+      setError('')
+      await researchAnalyticsApi.downloadExport({ ...sanitizeFilters(filters), format: 'csv' })
+    } catch (err) {
+      setError(err.message || 'CSV export failed.')
+    }
   }, [filters])
 
-  const exportXlsx = useCallback(() => {
-    window.location.href = researchAnalyticsApi.exportUrl({ ...sanitizeFilters(filters), format: 'xlsx' })
+  const exportXlsx = useCallback(async () => {
+    try {
+      setError('')
+      await researchAnalyticsApi.downloadExport({ ...sanitizeFilters(filters), format: 'xlsx' })
+    } catch (err) {
+      setError(err.message || 'Excel export failed.')
+    }
   }, [filters])
 
   return useMemo(

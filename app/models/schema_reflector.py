@@ -1,5 +1,5 @@
 from typing import Any, Dict, List, Optional
-from sqlalchemy import MetaData, Table, inspect
+from sqlalchemy import MetaData, Numeric, String, Table, inspect, text
 from sqlalchemy.orm import Session
 
 from app.core.constants import (
@@ -31,7 +31,26 @@ class SchemaReflector:
         return None
 
     def get_table(self, table_name: str) -> Table:
-        return Table(table_name, self.metadata, autoload_with=self.db.bind)
+        if table_name in self.metadata.tables:
+            return self.metadata.tables[table_name]
+        table = Table(table_name, self.metadata, autoload_with=self.db.bind)
+        if self.db.bind.dialect.name == "sqlite" and table_name in self.table_names:
+            # SQLite gives Postgres-style UUID columns NUMERIC affinity, which makes
+            # SQLAlchemy's Numeric result processor crash on UUID strings.
+            try:
+                pragma_rows = self.db.execute(text(f'PRAGMA table_info("{table_name}")')).fetchall()
+                declared_types = {str(r[1]).lower(): str(r[2] or "").upper() for r in pragma_rows}
+            except Exception:
+                declared_types = {}
+            for col in table.columns:
+                cname = col.name.lower()
+                decl = declared_types.get(cname, "")
+                if "UUID" in decl or (
+                    isinstance(col.type, Numeric)
+                    and (cname == "id" or cname.endswith("_id") or "uuid" in cname)
+                ):
+                    col.type = String()
+        return table
 
     @staticmethod
     def column_names(table: Optional[Table]) -> List[str]:

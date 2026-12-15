@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { hrAnalyticsApi } from '../services/hrAnalyticsApi'
+import DonutChart from '../components/research-analytics/charts/DonutChart'
+import HorizontalBarChart from '../components/research-analytics/charts/HorizontalBarChart'
+import ComparisonTiles from '../components/research-analytics/charts/ComparisonTiles'
+import HrEmployeeDossierDrawer from '../components/hr-analytics/HrEmployeeDossierDrawer'
 
 const BAND_COLORS = {
   'Outstanding': '#22c55e',
@@ -153,6 +157,7 @@ export default function HrExecutiveReportPage({ mode = 'executive' }) {
   const [loading, setLoading] = useState(true)
   const [exporting, setExporting] = useState('')
   const [error, setError] = useState('')
+  const [drawerEmail, setDrawerEmail] = useState('')
 
   const loadReport = useCallback(async (f = filters) => {
     setLoading(true)
@@ -194,6 +199,7 @@ export default function HrExecutiveReportPage({ mode = 'executive' }) {
   const bottlenecks = report?.bottlenecks || []
   const nonSubmitters = report?.non_submitters || []
   const bands = report?.band_distribution || {}
+  const yoy = report?.yoy_comparison || {}
   const opts = report?.filter_options || {}
   const years = report?.available_years || []
 
@@ -378,6 +384,69 @@ export default function HrExecutiveReportPage({ mode = 'executive' }) {
       {/* EXECUTIVE MODE */}
       {mode === 'executive' && (
         <>
+          {/* Interactive Executive Visual Charts */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 14, marginBottom: 18 }}>
+            <DonutChart
+              title="Performance band distribution"
+              subtitle="Teaching faculty rating split"
+              rows={Object.keys(BAND_COLORS)
+                .map((label) => ({ label, value: Number(bands[label] || 0) }))
+                .filter((row) => row.value > 0)}
+              emptyMessage="No scored appraisals yet"
+            />
+            <HorizontalBarChart
+              title="School-wise average final score (%)"
+              subtitle="Normalized across built-in & dynamic forms"
+              rows={schoolsSummary
+                .filter((s) => s.avg_final_pct > 0)
+                .sort((a, b) => b.avg_final_pct - a.avg_final_pct)
+                .map((s) => ({
+                  label: s.is_dynamic_form ? `${s.school} [Dynamic]` : s.school,
+                  value: s.avg_final_pct,
+                }))}
+              formatter={(v) => `${Number(v).toFixed(1)}%`}
+              emptyMessage="No school scores recorded"
+            />
+            <HorizontalBarChart
+              title="School-wise submission completion (%)"
+              subtitle="Submitted vs total faculty per school"
+              rows={schoolsSummary.map((s) => ({
+                label: s.school,
+                value: s.completion_rate,
+              }))}
+              formatter={(v) => `${Number(v).toFixed(0)}%`}
+              emptyMessage="No school completion data"
+            />
+            <DonutChart
+              title="Appraisals by form family"
+              subtitle="Built-in vs Dynamic Form coverage"
+              rows={formsSummary.map((f) => ({
+                label: f.is_custom ? `[Dynamic] ${f.label}` : f.label,
+                value: f.total_faculty,
+              }))}
+              emptyMessage="No form family data"
+            />
+          </div>
+
+          {yoy.comparable_count > 0 && (
+            <ComparisonTiles
+              title={`Year-over-Year progression (${yoy.previous_year || 'Prev'} → ${yoy.current_year || 'Current'})`}
+              subtitle={`Based on ${yoy.comparable_count} faculty with scores in both cycles`}
+              items={[
+                { label: 'Improved YoY', value: yoy.improved_count, subtext: 'Delta > +0.5 pts', color: '#22c55e' },
+                { label: 'Steady YoY', value: yoy.steady_count, subtext: 'Within ±0.5 pts', color: '#3b82f6' },
+                { label: 'Declined YoY', value: yoy.declined_count, subtext: 'Delta < -0.5 pts', color: '#ef4444' },
+                {
+                  label: 'Average YoY Delta',
+                  value: yoy.avg_delta >= 0 ? `+${yoy.avg_delta}` : `${yoy.avg_delta}`,
+                  subtext: `${yoy.avg_previous_score} → ${yoy.avg_current_score} avg pts`,
+                  color: yoy.avg_delta >= 0 ? '#22c55e' : '#f59e0b',
+                },
+              ]}
+              style={{ marginBottom: 18 }}
+            />
+          )}
+
           {/* Performance Bands + Dynamic Forms Summary */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 18 }}>
             <div style={cardStyle}>
@@ -416,7 +485,7 @@ export default function HrExecutiveReportPage({ mode = 'executive' }) {
                         fontSize: 9.5, fontWeight: 700, padding: '2px 7px', borderRadius: 5,
                         background: f.is_custom ? 'rgba(168,85,247,0.22)' : 'rgba(59,130,246,0.18)',
                         color: f.is_custom ? '#e9d5ff' : '#93c5fd',
-                        textTransform: 'uppercase',
+                        textTransform: 'uppercase', whiteSpace: 'nowrap', flexShrink: 0,
                       }}>
                         {f.is_custom ? 'Dynamic Form' : 'Built-in'}
                       </span>
@@ -440,7 +509,7 @@ export default function HrExecutiveReportPage({ mode = 'executive' }) {
               <div>
                 <h3 style={{ fontSize: 14, fontWeight: 700 }}>Teaching Appraisal Master Scoreboard ({teaching.length})</h3>
                 <p style={{ fontSize: 11.5, color: 'var(--text-2)', marginTop: 2 }}>
-                  Multi-tier Self → HOD → Director → Dean → Registrar Part D → VC scores with Dynamic Parts &amp; YoY ({report?.previous_year || 'Prev'}) comparison
+                  Multi-tier Self → HOD → Director → Dean → Registrar Part D → VC scores · Click any row to open full HR Employee Dossier
                 </p>
               </div>
             </div>
@@ -458,9 +527,14 @@ export default function HrExecutiveReportPage({ mode = 'executive' }) {
                   {teaching.map((r) => {
                     const bCol = BAND_COLORS[r.band] || '#64748b'
                     return (
-                      <tr key={r.email} style={{ borderBottom: '1px solid var(--border)' }}>
+                      <tr
+                        key={r.email}
+                        onClick={() => setDrawerEmail(r.email)}
+                        title="Click to inspect full individual HR Dossier & reviewer remarks"
+                        style={{ borderBottom: '1px solid var(--border)', cursor: 'pointer' }}
+                      >
                         <td style={{ padding: '9px 8px' }}>
-                          <div style={{ fontWeight: 700, color: 'var(--text-1)' }}>{r.full_name}</div>
+                          <div style={{ fontWeight: 700, color: '#93c5fd' }}>{r.full_name}</div>
                           <div style={{ fontSize: 10.5, color: 'var(--text-2)', fontFamily: 'monospace' }}>{r.email}</div>
                         </td>
                         <td style={{ padding: '9px 8px' }}>
@@ -587,17 +661,22 @@ export default function HrExecutiveReportPage({ mode = 'executive' }) {
               </thead>
               <tbody>
                 {nonTeaching.map((r) => (
-                  <tr key={r.email} style={{ borderBottom: '1px solid var(--border)' }}>
+                  <tr
+                    key={r.email}
+                    onClick={() => setDrawerEmail(r.email)}
+                    title="Click to inspect full Non-Teaching HR Dossier & remarks"
+                    style={{ borderBottom: '1px solid var(--border)', cursor: 'pointer' }}
+                  >
                     <td style={{ padding: '9px 8px' }}>
-                      <div style={{ fontWeight: 700 }}>{r.full_name}</div>
+                      <div style={{ fontWeight: 700, color: '#93c5fd' }}>{r.full_name}</div>
                       <div style={{ fontSize: 10.5, color: 'var(--text-2)', fontFamily: 'monospace' }}>{r.email}</div>
                     </td>
                     <td style={{ padding: '9px 8px' }}>
                       <div>{r.department}</div>
                       <div style={{ fontSize: 10.5, color: 'var(--text-2)' }}>{r.designation}</div>
                     </td>
-                    <td style={{ padding: '9px 8px' }}>
-                      <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 5, background: 'var(--surface-3)' }}>
+                    <td style={{ padding: '9px 8px', whiteSpace: 'nowrap' }}>
+                      <span style={{ fontSize: 10.5, fontWeight: 600, padding: '2px 7px', borderRadius: 5, background: 'var(--surface-3)', whiteSpace: 'nowrap' }}>
                         {r.status}
                       </span>
                     </td>
@@ -705,6 +784,11 @@ export default function HrExecutiveReportPage({ mode = 'executive' }) {
           </div>
         </div>
       )}
+      <HrEmployeeDossierDrawer
+        email={drawerEmail}
+        academicYear={filters.academic_year || report?.academic_year}
+        onClose={() => setDrawerEmail('')}
+      />
     </main>
   )
 }

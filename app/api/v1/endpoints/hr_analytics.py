@@ -1,12 +1,12 @@
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_analytics_role
 from app.database import get_db
 from app.repositories.hr_analytics_repository import HrAnalyticsRepository
-from app.utils.export_utils import build_hr_excel_workbook, rows_to_csv
+from app.utils.export_utils import build_dynamic_form_excel_workbook, build_hr_excel_workbook, rows_to_csv
 
 router = APIRouter(prefix="/api/v1/analytics/hr", tags=["HR Executive Analytics"])
 
@@ -100,4 +100,80 @@ def export_hr_executive_report(
         content=rows_to_csv(csv_rows),
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename=PBAS_HR_Scoreboard_{yr_slug}.csv"},
+    )
+
+
+@router.get("/dossier")
+def get_employee_hr_dossier(
+    email: str = Query(..., description="Faculty or non-teaching staff email"),
+    academic_year: Optional[str] = Query(None),
+    _: dict = Depends(require_analytics_role),
+    db: Session = Depends(get_db),
+):
+    """Individual HR appraisal dossier with Part/Dynamic Section breakdown, reviewer remarks & YoY history."""
+    repo = HrAnalyticsRepository(db)
+    dossier = repo.get_employee_dossier(email=email, academic_year=academic_year)
+    if not dossier:
+        raise HTTPException(status_code=404, detail="Employee appraisal profile not found.")
+    return dossier
+
+
+@router.get("/dynamic-forms")
+def get_dynamic_forms_analytics(
+    academic_year: Optional[str] = Query(None),
+    form_family: Optional[str] = Query(None),
+    _: dict = Depends(require_analytics_role),
+    db: Session = Depends(get_db),
+):
+    """Dedicated Dynamic Form Builder analytics: section-by-section scores, completion rates & faculty matrix."""
+    repo = HrAnalyticsRepository(db)
+    return repo.get_dynamic_forms_report(academic_year=academic_year, form_family=form_family)
+
+
+@router.get("/dynamic-forms/export")
+def export_dynamic_forms_analytics(
+    format: Literal["xlsx", "csv"] = Query("xlsx"),
+    academic_year: Optional[str] = Query(None),
+    form_family: Optional[str] = Query(None),
+    _: dict = Depends(require_analytics_role),
+    db: Session = Depends(get_db),
+):
+    """Export Dynamic Form section analytics & faculty score matrix as Excel (.xlsx) or CSV."""
+    repo = HrAnalyticsRepository(db)
+    report = repo.get_dynamic_forms_report(academic_year=academic_year, form_family=form_family)
+    sel = report.get("selected_form") or {}
+    slug = (sel.get("form_family") or "dynamic_form").replace("/", "-")
+    yr = (report.get("academic_year") or "all").replace("/", "-")
+    if format == "xlsx":
+        content = build_dynamic_form_excel_workbook(report)
+        return Response(
+            content=content,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f"attachment; filename=PBAS_DynamicForm_{slug}_{yr}.xlsx"},
+        )
+    sections = report.get("sections_summary") or []
+    csv_rows = []
+    for r in report.get("faculty_matrix") or []:
+        row = {
+            "employee_id": r["employee_id"],
+            "full_name": r["full_name"],
+            "email": r["email"],
+            "school": r["school"],
+            "department": r["department"],
+            "status": r["status"],
+        }
+        sc_map = r.get("section_scores") or {}
+        for s in sections:
+            row[s["code"]] = sc_map.get(s["code"], 0)
+        row["total_entries"] = r["total_rows"]
+        row["proof_count"] = r["proof_count"]
+        row["self_score"] = r["self_score"]
+        row["self_max"] = r["self_max"]
+        row["final_score"] = r["final_score"]
+        row["final_pct"] = r["final_pct"]
+        csv_rows.append(row)
+    return Response(
+        content=rows_to_csv(csv_rows),
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=PBAS_DynamicForm_{slug}_{yr}.csv"},
     )
