@@ -229,8 +229,19 @@ export default function HrExecutiveReportPage({ mode = 'executive' }) {
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 14, marginBottom: 20 }}>
         <div>
-          <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1, color: '#a5b4fc', marginBottom: 4 }}>
-            HR Decision Intelligence · Live Database
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+            <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1, color: '#a5b4fc' }}>
+              HR Decision Intelligence · Live Database
+            </span>
+            {report?.access_scope?.scope && report.access_scope.scope !== 'all' && (
+              <span style={{
+                fontSize: 10.5, fontWeight: 700, color: '#fcd34d',
+                background: 'rgba(245,158,11,0.15)', border: '1px solid rgba(245,158,11,0.35)',
+                padding: '2px 8px', borderRadius: 999,
+              }}>
+                Scope: {report.access_scope.scope_label || report.access_scope.scope}
+              </span>
+            )}
           </div>
           <h1 style={{ fontSize: 22, fontWeight: 800, color: 'var(--text-1)', marginBottom: 4 }}>{pageTitle}</h1>
           <p style={{ fontSize: 12.5, color: 'var(--text-2)' }}>{pageSub}</p>

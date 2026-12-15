@@ -1,13 +1,21 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { hrAnalyticsApi } from '../services/hrAnalyticsApi'
+import { getKeycloakConfig, startKeycloakLogin } from '../services/ssoService'
 
-export default function AnalyticsLogin({ onLogin }) {
+export default function AnalyticsLogin({ onLogin, initialError = '' }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showTokenMode, setShowTokenMode] = useState(false)
   const [rawToken, setRawToken] = useState('')
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
+  const [ssoLoading, setSsoLoading] = useState(false)
+  const [error, setError] = useState(initialError)
+
+  const keycloak = getKeycloakConfig()
+
+  useEffect(() => {
+    if (initialError) setError(initialError)
+  }, [initialError])
 
   async function handleCredentialSubmit(event) {
     event.preventDefault()
@@ -27,15 +35,36 @@ export default function AnalyticsLogin({ onLogin }) {
     }
   }
 
-  function handleTokenSubmit(event) {
+  async function handleSsoClick() {
+    setError('')
+    setSsoLoading(true)
+    try {
+      await startKeycloakLogin()
+    } catch (err) {
+      setError(err.message || 'Unable to start Keycloak SSO.')
+      setSsoLoading(false)
+    }
+  }
+
+  async function handleTokenSubmit(event) {
     event.preventDefault()
     const clean = rawToken.trim().replace(/^Bearer\s+/i, '')
     if (!clean) {
       setError('Paste a valid Bearer JWT token.')
       return
     }
+    setLoading(true)
+    setError('')
     localStorage.setItem('access_token', clean)
-    onLogin({ email: 'Token Session' })
+    try {
+      const me = await hrAnalyticsApi.me()
+      onLogin(me)
+    } catch (err) {
+      hrAnalyticsApi.logout()
+      setError(err.message || 'Invalid or unauthorized token.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -61,9 +90,36 @@ export default function AnalyticsLogin({ onLogin }) {
             Sign in to Analytics Portal
           </h1>
           <p style={{ fontSize: 12.5, color: 'var(--text-2)', lineHeight: 1.5 }}>
-            Authorized for HR, Admin, Director, Dean, Registrar, and Vice Chancellor accounts.
+            Confidential appraisal intelligence restricted to Super Admin–authorized leadership and HR accounts.
           </p>
         </div>
+
+        {keycloak.isConfigured && (
+          <div style={{ marginBottom: 18 }}>
+            <button
+              type="button"
+              onClick={handleSsoClick}
+              disabled={ssoLoading}
+              style={{
+                width: '100%', padding: '11px 16px', borderRadius: 10,
+                border: '1px solid rgba(99,102,241,0.45)',
+                background: 'rgba(99,102,241,0.16)', color: '#c7d2fe',
+                fontSize: 13.5, fontWeight: 700, cursor: 'pointer',
+                opacity: ssoLoading ? 0.65 : 1,
+              }}
+            >
+              {ssoLoading ? 'Redirecting to DYPIU SSO…' : 'Sign in with DYPIU SSO (Keycloak)'}
+            </button>
+            <div style={{
+              display: 'flex', alignItems: 'center', gap: 10, marginTop: 14,
+              fontSize: 11, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: 0.8,
+            }}>
+              <span style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+              <span>or institutional credentials</span>
+              <span style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+            </div>
+          </div>
+        )}
 
         {!showTokenMode ? (
           <form onSubmit={handleCredentialSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -135,16 +191,24 @@ export default function AnalyticsLogin({ onLogin }) {
                 }}
               />
             </label>
-            {error && <div style={{ fontSize: 12, color: '#fca5a5' }}>{error}</div>}
+            {error && (
+              <div style={{
+                padding: '9px 12px', borderRadius: 8, fontSize: 12, color: '#fca5a5',
+                background: 'var(--red-dim)', border: '1px solid rgba(239,68,68,0.3)',
+              }}>
+                {error}
+              </div>
+            )}
             <button
               type="submit"
+              disabled={loading}
               style={{
                 padding: '11px 16px', borderRadius: 10, border: 'none',
                 background: 'linear-gradient(135deg, #6366f1, #3b82f6)', color: '#fff',
-                fontSize: 13.5, fontWeight: 700,
+                fontSize: 13.5, fontWeight: 700, opacity: loading ? 0.65 : 1,
               }}
             >
-              Continue with Token
+              {loading ? 'Verifying Token…' : 'Continue with Token'}
             </button>
           </form>
         )}

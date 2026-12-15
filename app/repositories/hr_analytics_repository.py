@@ -205,12 +205,22 @@ class HrAnalyticsRepository:
             if em and yr:
                 nt_map[(em, yr)] = n
 
-        # Filter criteria
+        # Filter criteria & dynamic confidentiality scope
         f_school = (filters.get("school") or "").strip().lower()
         f_dept = (filters.get("department") or "").strip().lower()
         f_form = (filters.get("form_family") or "").strip().lower()
         f_band = (filters.get("band") or "").strip().lower()
         f_search = (filters.get("search") or "").strip().lower()
+
+        access_scope = str(filters.get("scope") or "all").strip().lower()
+        access_scope_label = str(filters.get("scope_label") or "All University")
+        raw_allowed_schools = filters.get("allowed_schools")
+        allowed_schools_lower = (
+            {str(s).strip().lower() for s in raw_allowed_schools if s}
+            if raw_allowed_schools is not None
+            else None
+        )
+        forced_department = (filters.get("forced_department") or "").strip().lower()
 
         def _compute_faculty_final_score(email: str, yr: str) -> Optional[float]:
             revs = rev_map.get((email, yr), {})
@@ -241,8 +251,20 @@ class HrAnalyticsRepository:
             "Pending": 0,
         }
 
-        all_schools_opts = sorted({str(u.get("school") or "").strip() for u in users_raw if u.get("school") and str(u.get("school")).lower() not in ("administration", "engineering", "non_engineering")})
-        all_depts_opts = sorted({str(u.get("department") or "").strip() for u in users_raw if u.get("department")})
+        all_schools_opts = sorted({
+            str(u.get("school") or "").strip()
+            for u in users_raw
+            if u.get("school")
+            and str(u.get("school")).lower() not in ("administration", "engineering", "non_engineering")
+            and (allowed_schools_lower is None or str(u.get("school")).strip().lower() in allowed_schools_lower)
+        })
+        all_depts_opts = sorted({
+            str(u.get("department") or "").strip()
+            for u in users_raw
+            if u.get("department")
+            and (allowed_schools_lower is None or str(u.get("school") or "").strip().lower() in allowed_schools_lower)
+            and (not forced_department or str(u.get("department")).strip().lower() == forced_department)
+        })
 
         for u in users_raw:
             if u.get("is_active") is False:
@@ -260,6 +282,15 @@ class HrAnalyticsRepository:
             # Skip pure admin/vc/hr accounts from appraisee scoreboards
             if role in ("admin", "super_admin", "hr", "vc"):
                 continue
+
+            # Enforce dynamic Analytics confidentiality scope (division / school / department)
+            if access_scope != "all":
+                if role in NON_TEACHING_ROLES:
+                    continue
+                if allowed_schools_lower is not None and school.strip().lower() not in allowed_schools_lower:
+                    continue
+                if forced_department and dept.strip().lower() != forced_department:
+                    continue
 
             # Apply common school/dept/search filters
             if f_school and f_school != "all" and school.lower() != f_school:
@@ -602,6 +633,12 @@ class HrAnalyticsRepository:
             "academic_year": selected_year,
             "previous_year": prev_year,
             "available_years": available_years,
+            "access_scope": {
+                "scope": access_scope,
+                "scope_label": access_scope_label,
+                "allowed_schools": raw_allowed_schools,
+                "forced_department": filters.get("forced_department"),
+            },
             "filter_options": {
                 "schools": all_schools_opts,
                 "departments": all_depts_opts,
@@ -938,8 +975,18 @@ class HrAnalyticsRepository:
         self,
         academic_year: Optional[str] = None,
         form_family: Optional[str] = None,
+        allowed_schools: Optional[List[str]] = None,
+        forced_department: Optional[str] = None,
+        scope: str = "all",
+        scope_label: str = "All University",
     ) -> Dict[str, Any]:
         """Dedicated Dynamic Form Builder analytics: section-by-section scores, completion & faculty matrix."""
+        allowed_schools_lower = (
+            {str(s).strip().lower() for s in allowed_schools if s}
+            if allowed_schools is not None
+            else None
+        )
+        forced_dept_lower = (forced_department or "").strip().lower()
         t_users = self._table("faculty_profiles", "users")
         t_schools = self._table("schools")
         t_configs = self._table("appraisal_config", "appraisal_configs")
@@ -1058,6 +1105,11 @@ class HrAnalyticsRepository:
             if not em or role in ("admin", "super_admin", "hr", "vc") or role in NON_TEACHING_ROLES:
                 continue
             sch = str(u.get("school") or "")
+            dept = str(u.get("department") or "")
+            if allowed_schools_lower is not None and sch.strip().lower() not in allowed_schools_lower:
+                continue
+            if forced_dept_lower and dept.strip().lower() != forced_dept_lower:
+                continue
             sch_obj = schools_by_code.get(sch.lower())
             snap = snap_map.get(em, {})
             snap_form = snap.get("form") if isinstance(snap.get("form"), dict) else {}
@@ -1227,6 +1279,12 @@ class HrAnalyticsRepository:
         return {
             "academic_year": selected_year,
             "available_years": available_years,
+            "access_scope": {
+                "scope": scope,
+                "scope_label": scope_label,
+                "allowed_schools": allowed_schools,
+                "forced_department": forced_department,
+            },
             "selected_form": {
                 "form_family": selected_family,
                 "label": family_labels.get(selected_family) or selected_family,

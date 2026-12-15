@@ -30,16 +30,32 @@ def _hdr(role: str = "hr", email: str = "hr@demo.dypiu.ac.in") -> dict:
 # ── 1. RBAC & Security Tests ──────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("role", ["hr", "admin", "super_admin", "vc", "registrar", "dean", "director"])
-def test_rbac_allowed_roles_can_access_hr_analytics(role):
-    res = client.get("/api/v1/analytics/hr/executive-report", headers=_hdr(role=role))
-    assert res.status_code == 200, f"Role {role} should be allowed, got {res.status_code}"
+@pytest.mark.parametrize(
+    "role,email",
+    [
+        ("hr", "hr@demo.dypiu.ac.in"),
+        ("admin", "admin@demo.dypiu.ac.in"),
+        ("super_admin", "superadmin@demo.dypiu.ac.in"),
+    ],
+)
+def test_rbac_allowed_roles_can_access_hr_analytics(role, email):
+    res = client.get("/api/v1/analytics/hr/executive-report", headers=_hdr(role=role, email=email))
+    assert res.status_code == 200, f"Role {role} ({email}) should be allowed by default, got {res.status_code}"
 
 
-@pytest.mark.parametrize("role", ["faculty", "non_teaching_staff", "staff", "unknown_role"])
-def test_rbac_disallowed_roles_blocked_403(role):
-    res = client.get("/api/v1/analytics/hr/executive-report", headers=_hdr(role=role))
-    assert res.status_code == 403, f"Role {role} should be blocked with 403, got {res.status_code}"
+@pytest.mark.parametrize(
+    "role,email",
+    [
+        ("faculty", "faculty.socsea1@demo.dypiu.ac.in"),
+        ("non_teaching_staff", "staff.it@demo.dypiu.ac.in"),
+        ("director", "director.socsea@demo.dypiu.ac.in"),
+        ("vc", "vc@demo.dypiu.ac.in"),
+        ("unknown_role", "unknown.user@demo.dypiu.ac.in"),
+    ],
+)
+def test_rbac_disallowed_roles_blocked_403(role, email):
+    res = client.get("/api/v1/analytics/hr/executive-report", headers=_hdr(role=role, email=email))
+    assert res.status_code == 403, f"Role {role} ({email}) should be blocked with 403 by default, got {res.status_code}"
 
 
 def test_invalid_token_and_wrong_password_rejected():

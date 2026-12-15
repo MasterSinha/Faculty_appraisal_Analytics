@@ -155,7 +155,21 @@ export default function Sidebar({ activePage, onPageSelect, mobileOpen, onMobile
                 </div>
                 <div style={{ fontSize: 9.5, color: '#a5b4fc', textTransform: 'uppercase', fontWeight: 700 }}>
                   {user.appraisal_role || user.role || 'Authorized'}
+                  {user.auth_provider === 'keycloak' ? ' · SSO' : ''}
                 </div>
+                {user.scope && user.scope !== 'all' && (
+                  <div
+                    title={`Confidentiality scope enforced by Super Admin: ${user.scope_label || user.scope}`}
+                    style={{
+                      marginTop: 4, display: 'inline-block', fontSize: 9.5, fontWeight: 700,
+                      color: '#fcd34d', background: 'rgba(245,158,11,0.14)',
+                      border: '1px solid rgba(245,158,11,0.35)', borderRadius: 999,
+                      padding: '1px 7px',
+                    }}
+                  >
+                    Scope: {user.scope_label || user.scope}
+                  </div>
+                )}
               </div>
               {onLogout && (
                 <button

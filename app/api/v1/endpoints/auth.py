@@ -4,8 +4,15 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_analytics_role
-from app.core.constants import ALLOWED_ROLES
-from app.core.security import create_access_token, extract_roles, verify_password
+from app.core.config import get_settings
+from app.core.security import (
+    check_policy_for_role,
+    compute_scope_context,
+    create_access_token,
+    extract_roles,
+    normalize_role,
+    verify_password,
+)
 from app.database import get_db
 from app.models.schema_reflector import SchemaReflector
 
@@ -17,11 +24,22 @@ class LoginRequest(BaseModel):
     password: str
 
 
+@router.get("/sso-config")
+def analytics_sso_config():
+    """Public non-sensitive indicator showing whether Keycloak SSO is configured."""
+    settings = get_settings()
+    return {
+        "keycloak_configured": settings.keycloak_configured,
+        "issuer_url": settings.keycloak_issuer_url or None,
+        "client_id": settings.keycloak_client_id or None,
+    }
+
+
 @router.post("/login")
 def analytics_login(body: LoginRequest, db: Session = Depends(get_db)):
     """
-    Authenticate an HR, Admin, Director, Dean, Registrar, or VC account directly
-    against PBAS `faculty_profiles` and issue a compatible JWT token.
+    Authenticate an authorized user directly against PBAS `faculty_profiles`,
+    enforce the live `analytics_access_policies` table, and issue a compatible JWT token.
     """
     clean_email = (body.email or "").strip().lower()
     if not clean_email or not body.password:
@@ -44,12 +62,20 @@ def analytics_login(body: LoginRequest, db: Session = Depends(get_db)):
     if "is_active" in row and row.get("is_active") in (False, 0, "0", "false"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is inactive.")
 
-    role = str(row.get("appraisal_role") or row.get("role") or "").strip().lower()
-    if role not in ALLOWED_ROLES:
+    role = normalize_role(str(row.get("appraisal_role") or row.get("role") or ""))
+    enabled, scope = check_policy_for_role(db, role)
+    if not enabled:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Role '{role or 'unknown'}' does not have access to HR & Executive Analytics.",
+            detail=(
+                f"Analytics Portal access is currently disabled for role '{role or 'unknown'}'. "
+                "Contact Super Admin to enable access."
+            ),
         )
+
+    school = str(row.get("school") or "").strip()
+    dept = str(row.get("department") or "").strip()
+    scope_ctx = compute_scope_context(db, scope, school, dept)
 
     profile = {
         "id": str(row.get("id") or ""),
@@ -57,9 +83,11 @@ def analytics_login(body: LoginRequest, db: Session = Depends(get_db)):
         "full_name": row.get("full_name") or row.get("email"),
         "appraisal_role": role,
         "role": role,
-        "school": row.get("school") or "",
-        "department": row.get("department") or "",
+        "school": school,
+        "department": dept,
         "designation": row.get("designation") or "",
+        "auth_provider": "local",
+        **scope_ctx,
     }
     token = create_access_token({
         "sub": profile["id"],
@@ -77,8 +105,15 @@ def analytics_me(claims: dict = Depends(require_analytics_role)):
     roles = sorted(extract_roles(claims))
     return {
         "email": claims.get("email") or "",
+        "full_name": claims.get("full_name") or claims.get("email") or "",
         "appraisal_role": claims.get("appraisal_role") or claims.get("role") or (roles[0] if roles else ""),
         "roles": roles,
         "school": claims.get("school") or "",
         "department": claims.get("department") or "",
+        "scope": claims.get("scope") or "all",
+        "scope_label": claims.get("scope_label") or "All University",
+        "allowed_schools": claims.get("allowed_schools"),
+        "forced_school": claims.get("forced_school"),
+        "forced_department": claims.get("forced_department"),
+        "auth_provider": claims.get("auth_provider") or "local",
     }

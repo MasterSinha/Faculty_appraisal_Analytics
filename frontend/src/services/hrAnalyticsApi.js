@@ -44,7 +44,8 @@ export const hrAnalyticsApi = {
       headers: authHeaders(),
     })
     if (!res.ok) {
-      const err = new Error(`HTTP ${res.status}`)
+      const data = await res.json().catch(() => ({}))
+      const err = new Error(data.detail || `HTTP ${res.status}`)
       err.status = res.status
       throw err
     }
