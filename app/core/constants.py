@@ -35,4 +35,4 @@ AGENCY_COLUMNS: List[str] = ["funding_agency", "agency", "sponsoring_agency"]
 PROJECT_TYPE_COLUMNS: List[str] = ["project_type", "type"]
 TITLE_COLUMNS: List[str] = ["title", "publication_title", "paper_title", "project_title", "journal_name"]
 
-ALLOWED_ROLES = {"admin", "director", "dean", "registrar", "vc"}
+ALLOWED_ROLES = {"hr", "admin", "super_admin", "director", "dean", "registrar", "vc"}

@@ -1,6 +1,6 @@
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
-from sqlalchemy import Table, and_, case, distinct, func, literal, literal_column, or_, select, text
+from sqlalchemy import Table, and_, case, distinct, func, literal, literal_column, or_, select, text, String, cast
 from sqlalchemy.orm import Session
 
 from app.core.constants import (
@@ -194,7 +194,7 @@ class DepartmentPerformanceAnalyticsRepository:
             clauses.append(func.trim(table.c[title_col]) != "")
 
         if filters.get("academic_year") and year_col in table.c:
-            clauses.append(func.cast(table.c[year_col], text("VARCHAR")) == str(filters["academic_year"]))
+            clauses.append(cast(table.c[year_col], String) == str(filters["academic_year"]))
         if filters.get("school") and f_school in faculty_table.c:
             clauses.append(faculty_table.c[f_school] == filters["school"])
         if filters.get("department") and f_dept in faculty_table.c:
@@ -216,8 +216,7 @@ class DepartmentPerformanceAnalyticsRepository:
         return rows
 
     def get_analytics(self, page: int, page_size: int, filters: Dict[str, Any]) -> Dict[str, Any]:
-        # Always force school to 'SoEMR' for department performance endpoint
-        filters = {**filters, "school": "SoEMR"}
+        filters = dict(filters or {})
 
         tables = self._get_tables()
         active_faculty_profiles = self._get_active_faculty_profiles(filters)

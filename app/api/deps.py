@@ -25,9 +25,10 @@ security = HTTPBearer(auto_error=False)
 
 def require_analytics_role(
     credentials: HTTPAuthorizationCredentials | None = Depends(security),
+    db: Session = Depends(get_db),
 ) -> dict:
-    """FastAPI Dependency for token authentication & role validation."""
-    return verify_analytics_role(credentials)
+    """FastAPI Dependency for token authentication, DB RBAC & dynamic policy validation."""
+    return verify_analytics_role(credentials, db=db)
 
 
 def get_analytics_service(

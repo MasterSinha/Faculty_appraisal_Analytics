@@ -1,7 +1,7 @@
 import re
 from math import ceil
 from typing import Any, Dict, List, Optional, Set, Tuple
-from sqlalchemy import Table, and_, case, distinct, func, or_, select, text
+from sqlalchemy import Table, and_, case, distinct, func, or_, select, text, String, cast
 from sqlalchemy.orm import Session
 
 from app.core.constants import (
@@ -121,7 +121,7 @@ class JournalsAnalyticsRepository:
 
         # Dynamic filters
         if filters.get("academic_year") and j_year in journal_table.c:
-            clauses.append(func.cast(journal_table.c[j_year], text("VARCHAR")) == str(filters["academic_year"]))
+            clauses.append(cast(journal_table.c[j_year], String) == str(filters["academic_year"]))
 
         if filters.get("school") and f_school in faculty_table.c:
             clauses.append(faculty_table.c[f_school] == filters["school"])

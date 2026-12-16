@@ -1,7 +1,7 @@
 import datetime
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import text
 
 from app.api.deps import get_faculty_research_analytics_service, require_analytics_role
@@ -61,11 +61,39 @@ def query_filters(
     date_from: Optional[str] = Query(None, description="Date from"),
     date_to: Optional[str] = Query(None, description="Date to"),
     view: Optional[str] = Query("grouped", description="View mode: grouped or raw"),
+    user: dict = Depends(require_analytics_role),
 ) -> dict[str, Any]:
+    req_school = clean_filter(school)
+    req_dept = clean_filter(department)
+
+    allowed_schools = user.get("allowed_schools")
+    forced_school = user.get("forced_school")
+    forced_department = user.get("forced_department")
+
+    if allowed_schools is not None:
+        allowed_lower = {str(s).strip().lower() for s in allowed_schools if s}
+        if req_school:
+            if req_school.lower() not in allowed_lower:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Access denied: school '{req_school}' is outside your Analytics scope.",
+                )
+        elif forced_school:
+            req_school = forced_school
+
+    if forced_department:
+        if req_dept and req_dept.lower() != forced_department.lower():
+            raise HTTPException(
+                status_code=403,
+                detail=f"Access denied: department '{req_dept}' is outside your Analytics scope.",
+            )
+        req_dept = forced_department
+
     return {
         "academic_year": clean_filter(academic_year),
-        "school": clean_filter(school),
-        "department": clean_filter(department),
+        "school": req_school,
+        "department": req_dept,
+        "allowed_schools": allowed_schools,
         "designation": clean_filter(designation),
         "faculty_email": clean_filter(faculty),
         "faculty": clean_filter(faculty),

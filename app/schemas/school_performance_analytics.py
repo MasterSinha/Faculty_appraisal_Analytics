@@ -50,6 +50,7 @@ class SchoolPerformanceItem(BaseModel):
     students_guided: int = 0
     awards: int = 0
     products: int = 0
+    dynamic_entries: int = 0
     diversity_score: int = 0
     year_over_year_growth: float = 0.0
     funding_agencies: List[SchoolFundingAgencyItem] = Field(default_factory=list)

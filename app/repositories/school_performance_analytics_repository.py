@@ -1,6 +1,6 @@
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
-from sqlalchemy import Table, and_, case, distinct, func, literal, literal_column, or_, select, text
+from sqlalchemy import Table, and_, case, distinct, func, literal, literal_column, or_, select, text, String, cast
 from sqlalchemy.orm import Session
 
 from app.core.constants import (
@@ -58,6 +58,7 @@ class SchoolPerformanceAnalyticsRepository:
             "conferences": self._logical_table(["conferences", "confrences"]),
             "awards": self._logical_table(["awards"]),
             "products": self._logical_table(["products_developed", "products"]),
+            "custom_rows": self._logical_table(["custom_section_rows"]),
         }
 
     def _get_active_faculty_profiles(self, filters: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -176,7 +177,7 @@ class SchoolPerformanceAnalyticsRepository:
             clauses.append(func.trim(table.c[title_col]) != "")
 
         if filters.get("academic_year") and year_col in table.c:
-            clauses.append(func.cast(table.c[year_col], text("VARCHAR")) == str(filters["academic_year"]))
+            clauses.append(cast(table.c[year_col], String) == str(filters["academic_year"]))
         if filters.get("school") and f_school in faculty_table.c:
             clauses.append(faculty_table.c[f_school] == filters["school"])
 
@@ -209,10 +210,55 @@ class SchoolPerformanceAnalyticsRepository:
             school_fac_map.setdefault(s, []).append(p)
             school_dept_set.setdefault(s, set()).add(d)
 
-        categories = ["journals", "books", "patents", "ipr", "research_projects", "external_projects", "proposals", "guidance", "conferences", "awards", "products"]
+        categories = ["journals", "books", "patents", "ipr", "research_projects", "external_projects", "proposals", "guidance", "conferences", "awards", "products", "dynamic_sections"]
 
         cat_records: Dict[str, List[Dict[str, Any]]] = {}
         for cat in categories:
+            if cat == "dynamic_sections":
+                cat_records[cat] = []
+                cr_table = tables.get("custom_rows")
+                fac_table = tables.get("faculty")
+                if cr_table is not None and fac_table is not None:
+                    cr_cols = SchemaReflector.column_names(cr_table)
+                    f_cols = SchemaReflector.column_names(fac_table)
+                    cr_email = SchemaReflector.first_existing(cr_cols, ["faculty_email", "email"])
+                    cr_sec = SchemaReflector.first_existing(cr_cols, ["section_code"])
+                    cr_yr = SchemaReflector.first_existing(cr_cols, ["academic_year", "year"])
+                    cr_score = SchemaReflector.first_existing(cr_cols, ["score"])
+                    f_email = SchemaReflector.first_existing(f_cols, EMAIL_COLUMNS) or "email"
+                    f_dept = SchemaReflector.first_existing(f_cols, DEPARTMENT_COLUMNS) or "department"
+                    f_school = SchemaReflector.first_existing(f_cols, SCHOOL_COLUMNS) or "school"
+                    if cr_email and cr_email in cr_table.c and f_email in fac_table.c:
+                        stmt = select(
+                            cr_table.c[cr_email].label("faculty_email"),
+                            cr_table.c[cr_sec].label("title") if cr_sec and cr_sec in cr_table.c else literal("dynamic").label("title"),
+                            cr_table.c[cr_yr].label("academic_year") if cr_yr and cr_yr in cr_table.c else literal("").label("academic_year"),
+                            cr_table.c[cr_score].label("score") if cr_score and cr_score in cr_table.c else literal(0.0).label("score"),
+                            fac_table.c[f_school].label("school") if f_school in fac_table.c else literal("Unassigned").label("school"),
+                            fac_table.c[f_dept].label("department") if f_dept in fac_table.c else literal("Unassigned").label("department"),
+                        ).select_from(
+                            cr_table.join(
+                                fac_table,
+                                func.lower(func.trim(cr_table.c[cr_email])) == func.lower(func.trim(fac_table.c[f_email])),
+                            )
+                        )
+                        clauses = []
+                        if "is_active" in fac_table.c:
+                            clauses.append(fac_table.c.is_active == True)
+                        if filters.get("academic_year") and cr_yr and cr_yr in cr_table.c:
+                            clauses.append(cast(cr_table.c[cr_yr], String) == str(filters["academic_year"]))
+                        if filters.get("school") and f_school in fac_table.c:
+                            clauses.append(fac_table.c[f_school] == filters["school"])
+                        if clauses:
+                            stmt = stmt.where(and_(*clauses))
+                        for r in self.db.execute(stmt).fetchall():
+                            rd = dict(r._mapping)
+                            rd["faculty_email"] = str(rd.get("faculty_email") or "").lower().strip()
+                            rd["amount"] = 0.0
+                            rd["score"] = float(rd.get("score") or 0.0)
+                            rd["category"] = "dynamic_sections"
+                            cat_records[cat].append(rd)
+                continue
             t = tables.get(cat)
             cat_records[cat] = self._get_records_for_table(t, cat, filters)
 
@@ -312,11 +358,12 @@ class SchoolPerformanceAnalyticsRepository:
             conf_cnt = len(s_dict["records_by_cat"]["conferences"])
             awd_cnt = len(s_dict["records_by_cat"]["awards"])
             prod_cnt = len(s_dict["records_by_cat"]["products"])
+            dyn_cnt = len(s_dict["records_by_cat"]["dynamic_sections"])
 
             part_rate = round((pub_fac_cnt / act_fac_cnt * 100.0), 2) if act_fac_cnt > 0 else 0.0
             papers_per_fac = round((tot_out / act_fac_cnt), 2) if act_fac_cnt > 0 else 0.0
 
-            cat_counts = [j_cnt, b_cnt, pat_cnt, ipr_cnt, int_proj_cnt + ext_proj_cnt, prop_cnt, gui_cnt, conf_cnt, awd_cnt, prod_cnt]
+            cat_counts = [j_cnt, b_cnt, pat_cnt, ipr_cnt, int_proj_cnt + ext_proj_cnt, prop_cnt, gui_cnt, conf_cnt, awd_cnt, prod_cnt, dyn_cnt]
             div_score = sum(1 for c in cat_counts if c > 0)
 
             curr_out = s_dict["year_counts"].get(max_year, 0) if max_year else 0
@@ -367,6 +414,7 @@ class SchoolPerformanceAnalyticsRepository:
                     {"category": "Conferences", "count": conf_cnt},
                     {"category": "Awards", "count": awd_cnt},
                     {"category": "Products", "count": prod_cnt},
+                    {"category": "Dynamic Form Entries", "count": dyn_cnt},
                 ],
                 "funding_agency_profile": agency_list,
                 "patents": {"count": pat_cnt, "ipr_count": ipr_cnt},
@@ -392,6 +440,7 @@ class SchoolPerformanceAnalyticsRepository:
                 "students_guided": gui_cnt,
                 "awards": awd_cnt,
                 "products": prod_cnt,
+                "dynamic_entries": dyn_cnt,
                 "diversity_score": div_score,
                 "year_over_year_growth": yoy_growth,
                 "funding_agencies": agency_list,

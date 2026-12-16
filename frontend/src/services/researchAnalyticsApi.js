@@ -297,5 +297,36 @@ export const researchAnalyticsApi = {
   exportUrl: (params = {}) => {
     return buildUrl('/export', params).toString()
   },
+  downloadExport: async (params = {}) => {
+    const url = buildUrl('/export', params)
+    const response = await fetch(url, { headers: authHeaders() })
+    if (!response.ok) {
+      let detail = ''
+      try {
+        const body = await response.json()
+        detail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail || body)
+      } catch {
+        // ignore non-json error response
+      }
+      throw new Error(
+        response.status === 401
+          ? 'Session expired. Please sign in again to export.'
+          : (detail ? `[HTTP ${response.status}] ${detail}` : `[HTTP ${response.status}] Export failed.`),
+      )
+    }
+    const blob = await response.blob()
+    const fmt = params.format || 'csv'
+    const disp = response.headers.get('content-disposition') || ''
+    const match = disp.match(/filename="?([^";]+)"?/i)
+    const filename = match ? match[1] : `faculty_research_analytics.${fmt}`
+    const objectUrl = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = objectUrl
+    anchor.download = filename
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    URL.revokeObjectURL(objectUrl)
+  },
   authHeaders,
 }

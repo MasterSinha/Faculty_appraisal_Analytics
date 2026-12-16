@@ -1,6 +1,6 @@
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
-from sqlalchemy import Table, and_, case, distinct, func, literal, literal_column, or_, select, text
+from sqlalchemy import Table, and_, case, distinct, func, literal, literal_column, or_, select, text, String, cast
 from sqlalchemy.orm import Session
 
 from app.core.constants import (
@@ -46,6 +46,8 @@ class AppraisalCompletionAnalyticsRepository:
         return {
             "faculty": self._logical_table(["faculty_profiles", "faculty", "users"]),
             "declarations": self._logical_table(["declarations", "appraisal_declarations", "faculty_declarations"]),
+            "non_teaching": self._logical_table(["non_teaching_appraisals"]),
+            "custom_rows": self._logical_table(["custom_section_rows"]),
             "documents": self._logical_table(["appraisal_documents", "documents", "appraisal_evidence", "evidence_files"]),
             "reviews": self._logical_table(["appraisal_reviews", "reviews", "faculty_appraisal_reviews"]),
             "snapshots": self._logical_table(["appraisal_snapshots", "snapshots", "appraisal_history"]),
@@ -171,7 +173,7 @@ class AppraisalCompletionAnalyticsRepository:
             clauses.append(func.trim(table.c[title_col]) != "")
 
         if filters.get("academic_year") and year_col in table.c:
-            clauses.append(func.cast(table.c[year_col], text("VARCHAR")) == str(filters["academic_year"]))
+            clauses.append(cast(table.c[year_col], String) == str(filters["academic_year"]))
 
         if clauses:
             stmt = stmt.where(and_(*clauses))
@@ -191,27 +193,73 @@ class AppraisalCompletionAnalyticsRepository:
         active_faculty_profiles = self._get_active_faculty_profiles(filters)
         active_email_map = {p["email"]: p for p in active_faculty_profiles if p["email"]}
 
-        # Declarations / Appraisals status retrieval
+        # Declarations / Appraisals status retrieval (year-scoped + Non-Teaching fallback)
         declarations_table = tables["declarations"]
         decl_map: Dict[str, Dict[str, Any]] = {}
+        target_year = filters.get("academic_year")
         if declarations_table is not None:
             d_cols = SchemaReflector.column_names(declarations_table)
             d_email = SchemaReflector.first_existing(d_cols, ["faculty_email", "email", "official_email"]) or "faculty_email"
             d_status = SchemaReflector.first_existing(d_cols, ["status", "appraisal_status", "workflow_status"]) or "status"
             d_date = SchemaReflector.first_existing(d_cols, ["submitted_at", "submission_date", "created_at"]) or "submission_date"
+            d_year = SchemaReflector.first_existing(d_cols, ["academic_year", "year"])
 
             d_email_col = declarations_table.c[d_email] if d_email in declarations_table.c else declarations_table.c[d_cols[0]]
             select_fields = [
                 d_email_col.label("email"),
                 declarations_table.c[d_status].label("status") if d_status in declarations_table.c else literal("Submitted").label("status"),
                 declarations_table.c[d_date].label("submission_date") if d_date in declarations_table.c else literal_column("NULL").label("submission_date"),
+                declarations_table.c[d_year].label("academic_year") if d_year and d_year in declarations_table.c else literal("").label("academic_year"),
             ]
             stmt = select(*select_fields)
+            if target_year and d_year and d_year in declarations_table.c:
+                stmt = stmt.where(cast(declarations_table.c[d_year], String) == str(target_year))
             res = self.db.execute(stmt).fetchall()
             for r in res:
                 em = str(r[0] or "").lower().strip()
+                yr_val = str(r[3] or "")
                 if em:
-                    decl_map[em] = {"status": r[1] or "Submitted", "submission_date": r[2]}
+                    prev = decl_map.get(em)
+                    if not prev or yr_val >= prev.get("academic_year", ""):
+                        decl_map[em] = {"status": r[1] or "Submitted", "submission_date": r[2], "academic_year": yr_val}
+
+        # Include Non-Teaching appraisals so non-teaching staff aren't falsely marked Pending Submission
+        nt_table = tables.get("non_teaching")
+        if nt_table is not None:
+            nt_cols = SchemaReflector.column_names(nt_table)
+            nt_email = SchemaReflector.first_existing(nt_cols, ["staff_email", "email", "faculty_email"])
+            nt_status = SchemaReflector.first_existing(nt_cols, ["status", "workflow_status"])
+            nt_date = SchemaReflector.first_existing(nt_cols, ["submitted_at", "created_at"])
+            nt_year = SchemaReflector.first_existing(nt_cols, ["academic_year", "year"])
+            if nt_email and nt_email in nt_table.c:
+                stmt = select(
+                    nt_table.c[nt_email].label("email"),
+                    nt_table.c[nt_status].label("status") if nt_status and nt_status in nt_table.c else literal("Submitted").label("status"),
+                    nt_table.c[nt_date].label("submission_date") if nt_date and nt_date in nt_table.c else literal_column("NULL").label("submission_date"),
+                    nt_table.c[nt_year].label("academic_year") if nt_year and nt_year in nt_table.c else literal("").label("academic_year"),
+                )
+                if target_year and nt_year and nt_year in nt_table.c:
+                    stmt = stmt.where(cast(nt_table.c[nt_year], String) == str(target_year))
+                for r in self.db.execute(stmt).fetchall():
+                    em = str(r[0] or "").lower().strip()
+                    yr_val = str(r[3] or "")
+                    if em and em not in decl_map:
+                        decl_map[em] = {"status": r[1] or "Submitted", "submission_date": r[2], "academic_year": yr_val}
+
+        # Include Dynamic Form snapshots that exist as Drafts (not yet in declarations)
+        snaps_table = tables.get("snapshots")
+        if snaps_table is not None:
+            sn_cols = SchemaReflector.column_names(snaps_table)
+            sn_email = SchemaReflector.first_existing(sn_cols, ["faculty_email", "email"])
+            sn_year = SchemaReflector.first_existing(sn_cols, ["academic_year", "year"])
+            if sn_email and sn_email in snaps_table.c:
+                stmt = select(sn_table_email := snaps_table.c[sn_email])
+                if target_year and sn_year and sn_year in snaps_table.c:
+                    stmt = stmt.where(cast(snaps_table.c[sn_year], String) == str(target_year))
+                for r in self.db.execute(stmt).fetchall():
+                    em = str(r[0] or "").lower().strip()
+                    if em and em not in decl_map:
+                        decl_map[em] = {"status": "Draft", "submission_date": None, "academic_year": str(target_year or "")}
 
         # Documents count & keys retrieval
         documents_table = tables["documents"]
@@ -235,13 +283,39 @@ class AppraisalCompletionAnalyticsRepository:
                 if em:
                     doc_map.setdefault(em, []).append({"doc_key": r[1], "section": r[2]})
 
-        # Fetch all 11 research activity categories
+        # Fetch all 11 research activity categories + Dynamic Form custom_section_rows
         categories = ["journals", "books", "patents", "ipr", "research_projects", "external_projects", "proposals", "guidance", "conferences", "awards", "products"]
 
         cat_records: Dict[str, List[Dict[str, Any]]] = {}
         for cat in categories:
             t = tables.get(cat)
             cat_records[cat] = self._get_records_for_table(t, cat, filters)
+
+        custom_rows_table = tables.get("custom_rows")
+        if custom_rows_table is not None:
+            cr_cols = SchemaReflector.column_names(custom_rows_table)
+            cr_email = SchemaReflector.first_existing(cr_cols, ["faculty_email", "email"])
+            cr_sec = SchemaReflector.first_existing(cr_cols, ["section_code"])
+            cr_yr = SchemaReflector.first_existing(cr_cols, ["academic_year", "year"])
+            if cr_email and cr_email in custom_rows_table.c:
+                stmt = select(
+                    custom_rows_table.c[cr_email].label("faculty_email"),
+                    custom_rows_table.c[cr_sec].label("title") if cr_sec and cr_sec in custom_rows_table.c else literal("dynamic_section").label("title"),
+                    custom_rows_table.c[cr_yr].label("academic_year") if cr_yr and cr_yr in custom_rows_table.c else literal("").label("academic_year"),
+                )
+                if target_year and cr_yr and cr_yr in custom_rows_table.c:
+                    stmt = stmt.where(cast(custom_rows_table.c[cr_yr], String) == str(target_year))
+                cat_records["dynamic_sections"] = [
+                    {
+                        "id": idx,
+                        "faculty_email": str(r[0] or "").lower().strip(),
+                        "title": str(r[1] or "dynamic_section"),
+                        "academic_year": str(r[2] or ""),
+                        "category": "dynamic_sections",
+                    }
+                    for idx, r in enumerate(self.db.execute(stmt).fetchall())
+                    if r[0]
+                ]
 
         fac_research: Dict[str, List[Dict[str, Any]]] = {}
         for cat, rows in cat_records.items():
@@ -283,22 +357,30 @@ class AppraisalCompletionAnalyticsRepository:
 
             decl = decl_map.get(email)
             raw_st = str(decl["status"]) if decl and decl.get("status") else "Pending Submission"
-            is_sub = decl is not None
+            st_lower = raw_st.strip().lower()
+            is_sub = decl is not None and "draft" not in st_lower and "not submitted" not in st_lower
 
-            # Status normalization for display
-            st_lower = raw_st.lower()
+            # Accurate PBAS status normalization (handles Pending <Tier> Review, Reviewed, Rejected, Draft)
             if "draft" in st_lower or "saved" in st_lower:
                 norm_st = "Draft"
-            elif "vc" in st_lower or "approved" in st_lower or "completed" in st_lower:
+            elif st_lower in ("reviewed", "completed", "approved", "vc approved", "vc reviewed"):
                 norm_st = "VC Approved"
+            elif "reject" in st_lower:
+                norm_st = "Other"
+            elif "pending vc" in st_lower:
+                norm_st = "Dean Reviewed"
+            elif "pending dean" in st_lower:
+                norm_st = "Director Reviewed"
+            elif "pending director" in st_lower or "pending center" in st_lower:
+                norm_st = "HOD Reviewed"
+            elif "pending" in st_lower or "submit" in st_lower:
+                norm_st = "Pending Review"
             elif "dean" in st_lower:
                 norm_st = "Dean Reviewed"
             elif "director" in st_lower:
                 norm_st = "Director Reviewed"
             elif "hod" in st_lower:
                 norm_st = "HOD Reviewed"
-            elif "submit" in st_lower or "pending" in st_lower:
-                norm_st = "Pending Review"
             elif is_sub:
                 norm_st = "Other"
             else:
